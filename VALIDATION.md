@@ -51,6 +51,7 @@ December 17, 2026. Desktop debug build, Windows 11 build 26300.10251. Output `Sp
 | **Mic off** mid-session | The app's capture session on the microphone ended within 1.5 s: the device was closed. The call kept being transcribed: frames kept rising and the session's ready time did not change, so the call capture and the speech model were not restarted. |
 | **Mic on** again | The microphone reopened in the same session. |
 | **Pause**, **Resume**, **Stop** | Pause closed the microphone, Resume reopened it as it was left, and Stop closed it and released the shortcut. |
-| Ctrl+Alt+M registration | Taken by OpenKeet only while a session was running or paused (Windows reported it in use), and free again after Stop. A key press could not be simulated from the test runner: injected keys did not reach any hotkey, including a test one. Press it once by hand to confirm. |
+| Ctrl+Alt+M | Taken by OpenKeet only while a session was running or paused, and free again after Stop. On December 18, a real key press with Notepad in front switched the microphone in the release build; the update counter moved. Ctrl+Alt+I brought Focus back. Keys sent from the test shell itself reach no hotkey, so these presses went through computer use. |
 | Windows echo cancellation | With the GameChat stream category, the microphone reported the echo-cancellation effect and let OpenKeet set the call's output as its reference. |
-| Ctrl+Alt+S | Already registered by another app on this PC. Screen snapshots will rely on the button here. |
+| Ctrl+Alt+S | Already registered by another app on this PC. |
+| Microphone discontinuity | Once, during a screen takeover, Windows flagged a discontinuity on the microphone and the lane switched off. The microphone now fills such a gap with up to 0.5 s of silence and keeps going; the call still stops. A following 2-minute run stayed on. |
