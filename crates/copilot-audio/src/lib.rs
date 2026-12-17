@@ -349,7 +349,15 @@ pub fn capture(
                 Box::new(move |producer, halt| {
                     switched(microphone, halt, producer, report, |source, run| {
                         let quiet = &|_: AudioEvent| {};
-                        windows::capture(source.clone(), clock, run, producer, quiet, None, Some(call))
+                        windows::capture(
+                            source.clone(),
+                            clock,
+                            run,
+                            producer,
+                            quiet,
+                            None,
+                            Some(call),
+                        )
                     })
                 })
             }),

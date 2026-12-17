@@ -432,7 +432,9 @@ impl Desktop {
     /// applies on resume.
     pub fn set_microphone(&mut self, on: bool) -> Result<(), String> {
         if self.config.as_ref().is_none_or(|c| c.microphone.is_none()) {
-            return Err("Your microphone can be added only while listening to system audio.".into());
+            return Err(
+                "Your microphone can be added only while listening to system audio.".into(),
+            );
         }
         self.microphone_on = on;
         if let Some(microphone) = self.audio.as_ref().and_then(|a| a.microphone.as_ref()) {
@@ -960,7 +962,10 @@ mod tests {
         let job = desktop.begin_audio(Some(config)).unwrap();
         assert!(!job.microphone.as_ref().unwrap().is_on());
         desktop.set_microphone(true).unwrap();
-        assert!(job.microphone.as_ref().unwrap().is_on(), "switched without a restart");
+        assert!(
+            job.microphone.as_ref().unwrap().is_on(),
+            "switched without a restart"
+        );
         desktop.stop(true).unwrap();
         desktop.finish_audio(Ok(()), None);
         let resumed = desktop.begin_audio(None).unwrap();
