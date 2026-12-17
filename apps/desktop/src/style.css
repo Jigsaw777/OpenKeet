@@ -336,6 +336,10 @@ meter::-webkit-meter-optimum-value { background: var(--accent); }
 .library-item span { color: var(--muted); font-size: .82rem; font-weight: 400; }
 .library-item[aria-pressed="true"] { background: var(--soft); box-shadow: inset 3px 0 0 var(--accent); }
 .mic-toggle[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.snapshots { display: grid; gap: var(--space-2); }
+.snapshot-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.snapshot-chip { display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .5rem .15rem .2rem; border: 1px solid var(--rule); border-radius: 999px; background: var(--soft); font-size: .78rem; }
+.snapshot-chip img { height: 1.6rem; max-width: 3rem; object-fit: cover; border-radius: .4rem; }
 .saved-transcript { display: grid; gap: var(--space-2); max-height: 45dvh; overflow: auto; }
 .saved-answer { padding-block: var(--space-2); border-top: 1px solid var(--rule); }
 .saved-answer p { white-space: pre-wrap; }

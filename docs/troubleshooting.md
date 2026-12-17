@@ -8,6 +8,8 @@ Start with the status line. It says what OpenKeet is doing and what to try next.
 | The window disappears or startup seems stuck | Check the Windows tray for **Show OpenKeet**. Try **Ctrl+Alt+I**. If the app never appears, check the build or installer output and the WebView2 runtime. |
 | Microphone is missing | Plug it in, check that Windows lists it as an input, allow desktop-app microphone access, then refresh the device list. |
 | Your lines are missing or a notice suggests headphones | Your microphone is hearing the call through the speakers, and those lines are dropped as echo. Wear headphones. Check that the button says **Mic on**. |
+| An answer says the model can't read screen snapshots | The selected model is text only. Choose a vision model in **Settings → Answers**, or select **Remove** on each snapshot in Focus. For Ollama, pick a model whose page lists vision. |
+| Ctrl+Alt+S does nothing | It works only while a session is running or paused, and only if no other app owns the key. Use **Capture screen** in Focus. |
 | Ctrl+Alt+M does nothing | It works only while a session is running or paused. Another app may own the key: use **Mic on** or **Mic off** instead. |
 | Playback is silent in OpenKeet | Play a short speech clip. Under **Listen to**, select the same speakers or headset your call uses. If the device was unplugged, reconnect it or stop and choose a new device. |
 | Listening starts but text is missing | Check the input meter and the selected source. Wait for the speech model download to finish. If you selected a model manually, check that the [Whisper file or Parakeet folder](getting-started.md#3-practice-with-audio) matches your selected engine. |

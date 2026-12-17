@@ -116,6 +116,8 @@ pub enum AnswerFailure {
     UsageLimit,
     /// No provider is connected and the active interview pack has no safe prepared answer.
     NoPreparedMatch,
+    /// Screen snapshots are attached, and the selected model cannot read images.
+    ImageUnsupported,
 }
 
 impl AnswerFailure {
@@ -134,6 +136,9 @@ impl AnswerFailure {
             }
             Self::NoPreparedMatch => {
                 "We couldn't find a reliable prepared answer. Try another wording, or connect an answer provider in Settings."
+            }
+            Self::ImageUnsupported => {
+                "This model can't read screen snapshots. Choose a vision model in Settings → Answers, or remove the snapshots."
             }
         }
     }
@@ -159,6 +164,9 @@ pub struct AnswerRequest {
     /// turned conversation context off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogue: Vec<Turn>,
+    /// Screen snapshots to show the model, by ID. The desktop holds the images, in memory only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

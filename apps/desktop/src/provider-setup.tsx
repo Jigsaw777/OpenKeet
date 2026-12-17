@@ -17,26 +17,40 @@ const names = { chatgpt: "ChatGPT / Codex", claude: "Claude", ollama: "Ollama" }
 
 const optionsKey = "copilot-answer-options";
 /** How answer requests are put together. Kept here and sent to the desktop when they change. */
-export type AnswerOptions = { dialogue: boolean };
+export type AnswerOptions = { dialogue: boolean; screen_consent: boolean; screen_target: "window" | "screen" };
 
 function storedOptions(): AnswerOptions {
   try {
     const saved = JSON.parse(localStorage.getItem(optionsKey) || "{}");
-    return { dialogue: saved.dialogue !== false };
+    return { dialogue: saved.dialogue !== false, screen_consent: saved.screen_consent === true,
+      screen_target: saved.screen_target === "screen" ? "screen" : "window" };
   } catch {
-    return { dialogue: true };
+    return { dialogue: true, screen_consent: false, screen_target: "window" };
   }
 }
 
 export function useAnswerOptions(enabled: boolean) {
   const [options, setOptions] = useState(storedOptions);
   const [error, setError] = useState("");
+  // The overlay and the main window each keep a copy. A change in one reaches the other.
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === optionsKey) setOptions(storedOptions()); };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
   useEffect(() => {
     if (!enabled) return;
     localStorage.setItem(optionsKey, JSON.stringify(options));
     void invoke("set_answer_options", { options }).then(() => setError(""), problem => setError(String(problem)));
   }, [enabled, options]);
   return { options, error, change: (fields: Partial<AnswerOptions>) => setOptions(current => ({ ...current, ...fields })) };
+}
+
+/** What a screen snapshot holds and where it goes, shown before the first one and in Settings. */
+export function screenNotice(kind: ProviderKind | undefined) {
+  const where = kind === "ollama" ? "With Ollama the picture stays on this PC."
+    : kind ? `With ${names[kind]} the picture goes to ${names[kind]}.` : "It goes to the answer provider you connect.";
+  return `Capture screen takes one picture of the window in front of OpenKeet, or the whole screen, when you press it. OpenKeet's own windows are never in it. It stays in memory, goes with your answer requests until you remove it, and is never saved. ${where} Your screen may show other people's content: capture only what you have permission to share.`;
 }
 
 export function ProviderSetup({ view, enabled, visible, command, done, answerOptions }: {
@@ -203,6 +217,14 @@ export function ProviderSetup({ view, enabled, visible, command, done, answerOpt
       <label className="checkbox"><input type="checkbox" checked={options.dialogue} disabled={!enabled} aria-describedby="dialogue-help"
         onChange={event => answerOptions.change({ dialogue: event.target.checked })} /> Send recent conversation with each request</label>
       <p id="dialogue-help" className="subtle">Up to the last 24 turns: what the interviewer said, and what you said while your microphone was on. Answers then build on your points and use what they told you. Off sends only the question.</p>
+      <label htmlFor="screen-target">Capture screen takes</label>
+      <select id="screen-target" value={options.screen_target} disabled={!enabled} onChange={event => answerOptions.change({ screen_target: event.target.value as AnswerOptions["screen_target"] })}>
+        <option value="window">The window in front (default)</option>
+        <option value="screen">The whole screen it is on</option>
+      </select>
+      <label className="checkbox"><input type="checkbox" checked={options.screen_consent} disabled={!enabled} aria-describedby="screen-consent-help"
+        onChange={event => answerOptions.change({ screen_consent: event.target.checked })} /> Allow screen snapshots</label>
+      <p id="screen-consent-help" className="subtle">{screenNotice(view.provider?.kind)}</p>
       {answerOptions.error && <p className="notice" role="alert">{answerOptions.error}</p>}
     </>}
     {(error || connections?.error) && <p className="notice" role="alert">{error || connections?.error}</p>}

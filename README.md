@@ -67,7 +67,7 @@ This is the Windows app at first launch. [Screenshot gallery](docs/community/scr
 
 ## Your interview prep is personal
 
-You choose one microphone or Windows playback device when you start listening. OpenKeet transcribes that audio on your PC and keeps the current transcript in the session. If you select a cloud provider, each answer request sends the question, relevant text and the recent conversation to that service. This includes automatic suggestions when enabled. Save a finished session only if you want a local history entry. You can export or delete it from **History**. [Data and privacy guide](docs/privacy.md)
+You choose one microphone or Windows playback device when you start listening. OpenKeet transcribes that audio on your PC and keeps the current transcript in the session. If you select a cloud provider, each answer request sends the question, relevant text and the recent conversation to that service, plus any screen snapshot you took with **Capture screen**. This includes automatic suggestions when enabled. Save a finished session only if you want a local history entry. You can export or delete it from **History**. [Data and privacy guide](docs/privacy.md)
 
 Get permission before processing someone else's audio. [Live assistance guide](docs/live-assistance.md) · [Screen-share privacy on Windows](docs/live-assistance.md#screen-share-privacy-on-windows)
 

@@ -7,6 +7,7 @@ mod platform;
 mod prep;
 mod provider_commands;
 mod providers;
+mod screen;
 mod speech_setup;
 mod workspace;
 
@@ -28,8 +29,10 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use workspace::{AnswerOptions, CaptureConfig, Desktop, Shared, Shortcuts, View, emit, update};
 
-/// Switches the user's microphone. Registered only while a session is live.
+/// Switches the user's microphone. Registered only while a session is live, as is the next one.
 const MICROPHONE_KEY: Code = Code::KeyM;
+/// Takes a screen snapshot for the next answer requests.
+const SCREEN_KEY: Code = Code::KeyS;
 
 fn live_shortcut(key: Code) -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), key)
@@ -81,6 +84,64 @@ fn stop_capture(app: AppHandle, state: State<'_, Shared>) -> Result<View, String
 #[tauri::command]
 fn set_microphone(app: AppHandle, state: State<'_, Shared>, enabled: bool) -> Result<View, String> {
     update(&app, &state, |desktop| desktop.set_microphone(enabled))
+}
+
+/// Takes one screen snapshot. OpenKeet's windows are kept out of it in either privacy state:
+/// with screen-share privacy off they are excluded for this capture only.
+async fn snapshot(app: AppHandle) -> Result<View, String> {
+    let state = Arc::clone(&app.state::<Shared>());
+    let target = state
+        .lock()
+        .expect("desktop session lock")
+        .screen_target()?;
+    let private = app.state::<CapturePrivacy>().0.load(Ordering::Relaxed);
+    let windows: Vec<WebviewWindow> = ["main", "focus"]
+        .into_iter()
+        .filter_map(|label| app.get_webview_window(label))
+        .collect();
+    // ponytail: turning screen-share privacy on or off during these ~50 ms can be undone by the
+    // restore below. Serialize both through one lock if that ever matters.
+    let still = tauri::async_runtime::spawn_blocking(move || {
+        let mut excluded = 0;
+        let result = (|| {
+            if !private {
+                for window in &windows {
+                    platform::set_capture_exclusion(window, true)?;
+                    excluded += 1;
+                }
+            }
+            screen::grab(target)
+        })();
+        for window in &windows[..excluded] {
+            let _ = platform::set_capture_exclusion(window, false);
+        }
+        result
+    })
+    .await
+    .map_err(|_| "Screen capture stopped.")??;
+    update(&app, &state, |desktop| desktop.add_snapshot(still))
+}
+
+#[tauri::command]
+async fn capture_screen(app: AppHandle) -> Result<View, String> {
+    snapshot(app).await
+}
+
+#[tauri::command]
+fn remove_snapshot(app: AppHandle, state: State<'_, Shared>, id: u64) -> Result<View, String> {
+    update(&app, &state, |desktop| {
+        desktop.remove_snapshot(id);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn snapshot_thumbnail(state: State<'_, Shared>, id: u64) -> Result<String, String> {
+    state
+        .lock()
+        .expect("desktop session lock")
+        .thumbnail(id)
+        .ok_or_else(|| "That snapshot was removed.".into())
 }
 
 #[tauri::command]
@@ -299,6 +360,14 @@ fn main() {
                     }
                     if shortcut.key == MICROPHONE_KEY {
                         let _ = update(app, &app.state::<Shared>(), Desktop::toggle_microphone);
+                    } else if shortcut.key == SCREEN_KEY {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            // Not allowed yet, or full: Focus shows why next to Capture screen.
+                            if snapshot(app.clone()).await.is_err() {
+                                restore_last_surface(&app);
+                            }
+                        });
                     } else {
                         restore_last_surface(app);
                     }
@@ -363,12 +432,15 @@ fn main() {
                     if live != registered {
                         registered = live;
                         let keys = handle.global_shortcut();
-                        let microphone = live_shortcut(MICROPHONE_KEY);
+                        let register = |key| live && keys.register(live_shortcut(key)).is_ok();
                         let shortcuts = Shortcuts {
-                            microphone: live && keys.register(microphone).is_ok(),
+                            microphone: register(MICROPHONE_KEY),
+                            screen: register(SCREEN_KEY),
                         };
                         if !live {
-                            let _ = keys.unregister(microphone);
+                            for key in [MICROPHONE_KEY, SCREEN_KEY] {
+                                let _ = keys.unregister(live_shortcut(key));
+                            }
                         }
                         let _ = update(&handle, &state, |desktop| {
                             desktop.set_shortcuts(shortcuts);
@@ -400,6 +472,9 @@ fn main() {
             stop_capture,
             set_microphone,
             set_answer_options,
+            capture_screen,
+            remove_snapshot,
+            snapshot_thumbnail,
             ask,
             request_detected,
             cancel_answer,

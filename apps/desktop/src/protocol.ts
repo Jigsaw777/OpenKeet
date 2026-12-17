@@ -60,7 +60,11 @@ export type DesktopView = {
   provider: ProviderSelection | null;
   shortcut_available: boolean;
   /** Live-session shortcuts registered right now. Absent from older builds. */
-  shortcuts?: { microphone?: boolean };
+  shortcuts?: { microphone?: boolean; screen?: boolean };
+  /** Screen snapshots waiting to go with answer requests: metadata only. Absent from older builds. */
+  snapshots?: SnapshotInfo[];
+  /** The user accepted the screen snapshot notice. */
+  screen_consent?: boolean;
   /** The user's own microphone beside system audio. Absent from older builds. */
   microphone?: "off" | "on" | "unavailable";
   auto_answer: boolean;
@@ -70,6 +74,7 @@ export type DesktopView = {
   anticipation: Anticipation | null;
   prepared_answers: PreparedAnswer[];
 };
+export type SnapshotInfo = { id: number; at_ms: number; width: number; height: number; bytes: number };
 export type Anticipation = {
   session_id: number; question_id: number; revision: number; pack_revision: number; forming: boolean;
   outcome: "prepared" | "community" | "unapproved" | "clarify" | "no_match";
@@ -93,8 +98,10 @@ export const emptyView: DesktopView = {
   retryable: false,
   provider: null,
   shortcut_available: false,
-  shortcuts: { microphone: false },
+  shortcuts: { microphone: false, screen: false },
   microphone: "unavailable",
+  snapshots: [],
+  screen_consent: false,
   auto_answer: false,
   pack: null,
   anticipation: null,

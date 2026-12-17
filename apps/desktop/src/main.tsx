@@ -5,8 +5,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AudioSetup, StartCard, useAudioSetup } from "./audio-setup";
-import { AnswerPanel, CaptureControls, Empty, Icon, LiveStatus, MicrophoneButton, Status, Transcript } from "./components";
-import { ProviderSetup, useAnswerOptions } from "./provider-setup";
+import { AnswerPanel, CaptureControls, Empty, Icon, LiveStatus, MicrophoneButton, ScreenControls, Status, Transcript } from "./components";
+import { ProviderSetup, screenNotice, useAnswerOptions } from "./provider-setup";
 import { SaveSession, SavedSessions } from "./saved-sessions";
 import { acceptView, answerOrigin, currentAnticipation, emptyView, providerLabel, sourceLabel, unansweredSpeech } from "./protocol";
 import { CommunityPage, ExperiencePage, PracticePage, PreparePage, usePrep } from "./prep";
@@ -51,7 +51,7 @@ function App() {
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const audio = useAudioSetup(desktop && !focusWindow);
   const prep = usePrep(desktop && !focusWindow);
-  const answerOptions = useAnswerOptions(desktop && !focusWindow);
+  const answerOptions = useAnswerOptions(desktop);
   const [presetCommunity, setPresetCommunity] = useState<string | null>(null);
   const [practiceVoice, setPracticeVoice] = useState(false);
 
@@ -206,6 +206,7 @@ function App() {
     <div className="focus-route"><CaptureControls view={view} command={command} />
       <label className="opacity">Opacity <input type="range" min={30} max={100} step={5} value={opacity} aria-label="Window opacity"
         onChange={event => setOpacity(Number(event.target.value))} /></label></div>
+    <ScreenControls view={view} command={command} notice={screenNotice(view.provider?.kind)} allow={() => answerOptions.change({ screen_consent: true })} />
     {feedback}<AnswerPanel question={session.question} copy={text => void copy(text)} command={command} connected={answers} compact answerHeard={answerHeard}
       origin={origin} anticipation={anticipation}
       footer={<button onClick={() => void command("show_workspace")}>{running ? "Main window" : "New session"} <Icon name="arrow" /></button>} />

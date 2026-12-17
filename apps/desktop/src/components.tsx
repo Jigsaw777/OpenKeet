@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useMeter } from "./audio-meter";
 import { Mark } from "./brand";
 import type { Anticipation, DesktopView, Question, Session } from "./protocol";
@@ -41,6 +42,40 @@ export function MicrophoneButton({ view, command }: { view: DesktopView; command
   return <button className="mic-toggle" aria-pressed={on} disabled={view.stopping}
     title={view.shortcuts?.microphone ? "Your microphone. Ctrl+Alt+M switches it." : "Your microphone"}
     onClick={() => void command("set_microphone", { enabled: !on })}>{on ? "Mic on" : "Mic off"}</button>;
+}
+
+/** Capture screen, the snapshots waiting to go with answer requests, and the notice first. */
+export function ScreenControls({ view, command, notice, allow }: {
+  view: DesktopView; command: Command; notice: string; allow: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [thumbnails, setThumbnails] = useState<Record<number, string>>({});
+  const snapshots = view.snapshots ?? [];
+  const ids = snapshots.map(shot => shot.id).join();
+  useEffect(() => {
+    for (const shot of snapshots) {
+      if (thumbnails[shot.id]) continue;
+      void invoke<string>("snapshot_thumbnail", { id: shot.id })
+        .then(url => setThumbnails(current => ({ ...current, [shot.id]: url })), () => {});
+    }
+  }, [ids]);
+  const full = snapshots.length >= 4;
+  return <div className="snapshots">
+    <div className="snapshot-row">
+      <button disabled={full} title={full ? "Remove a snapshot to take another." : "One picture of the window in front, for your next answers."}
+        onClick={() => view.screen_consent ? void command("capture_screen") : setAsking(true)}>
+        Capture screen{view.shortcuts?.screen && <> <kbd>Ctrl+Alt+S</kbd></>}</button>
+      {snapshots.map((shot, index) => <span className="snapshot-chip" key={shot.id}>
+        {thumbnails[shot.id] ? <img src={thumbnails[shot.id]} alt={`Snapshot ${index + 1}, ${shot.width} by ${shot.height}`} /> : <span>Snapshot {index + 1}</span>}
+        <button className="text-button" aria-label={`Remove snapshot ${index + 1}`} onClick={() => void command("remove_snapshot", { id: shot.id })}>Remove</button>
+      </span>)}
+    </div>
+    {asking && !view.screen_consent && <div className="notice" role="group" aria-label="Screen snapshots">
+      <p>{notice}</p>
+      <div className="actions"><button className="primary" onClick={() => { allow(); setAsking(false); }}>Allow screen snapshots</button>
+        <button onClick={() => setAsking(false)}>Not now</button></div>
+    </div>}
+  </div>;
 }
 
 export function Status({ view }: { view: DesktopView }) {

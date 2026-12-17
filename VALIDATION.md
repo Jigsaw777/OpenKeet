@@ -54,3 +54,17 @@ December 17, 2026. Desktop debug build, Windows 11 build 26300.10251. Output `Sp
 | Ctrl+Alt+M registration | Taken by OpenKeet only while a session was running or paused (Windows reported it in use), and free again after Stop. A key press could not be simulated from the test runner: injected keys did not reach any hotkey, including a test one. Press it once by hand to confirm. |
 | Windows echo cancellation | With the GameChat stream category, the microphone reported the echo-cancellation effect and let OpenKeet set the call's output as its reference. |
 | Ctrl+Alt+S | Already registered by another app on this PC. Screen snapshots will rely on the button here. |
+
+## Desktop app: screen snapshots
+
+December 17, 2026. Same PC: one 1920 × 1080 display at 125% scaling. The OpenKeet window under test was painted magenta. A separate PowerShell screen copy, which uses the ordinary capture path, served as the control.
+
+| Capture | Visible OpenKeet window | Screen-share privacy | Control before | Snapshot | Control after |
+| --- | --- | --- | --- | --- | --- |
+| Whole screen | Focus | Off | 278,440 magenta pixels | 1920 × 1080, no magenta | 278,440 |
+| Whole screen | Focus | On | none | 1920 × 1080, no magenta | none |
+| Whole screen | Main window | Off | 275,544 | 1920 × 1080, no magenta | 275,544 |
+| Whole screen | Main window | On | none | 1920 × 1080, no magenta | none |
+| Window in front | Focus or main window | Off and on | as above | 1920 × 1020 app window, no magenta | as above |
+
+With privacy off, OpenKeet was excluded for the capture only: the control saw it again right after. With privacy on, it stayed excluded. The whole-screen snapshot has physical pixels at 125% scaling. Not checked: a second monitor and 150% scaling (one display), and an answer from a vision model on each route.

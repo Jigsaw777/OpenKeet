@@ -21,7 +21,10 @@ use copilot_core::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::providers::{ANSWER_TIMEOUT_MS, ProviderHub, Selection};
+use crate::{
+    providers::{ANSWER_TIMEOUT_MS, ProviderHub, Selection},
+    screen,
+};
 
 pub type Shared = Arc<Mutex<Desktop>>;
 type Recognizer = Box<dyn SpeechRecognizer + Send>;
@@ -80,6 +83,31 @@ pub struct AnswerOptions {
     /// Send recent conversation with each request.
     #[serde(default = "yes")]
     dialogue: bool,
+    /// The user accepted the screen snapshot notice.
+    #[serde(default)]
+    screen_consent: bool,
+    #[serde(default)]
+    screen_target: screen::Target,
+}
+
+/// A screen snapshot waiting to go with answer requests. Memory only: never saved or exported.
+struct ScreenShot {
+    id: u64,
+    at_ms: u64,
+    width: u32,
+    height: u32,
+    png: Arc<[u8]>,
+    thumbnail: Arc<[u8]>,
+}
+
+/// What `View` says about a snapshot. The image itself is fetched separately.
+#[derive(Clone, Serialize)]
+struct SnapshotInfo {
+    id: u64,
+    at_ms: u64,
+    width: u32,
+    height: u32,
+    bytes: usize,
 }
 
 fn yes() -> bool {
@@ -91,6 +119,7 @@ fn yes() -> bool {
 #[derive(Clone, Copy, Default, Serialize)]
 pub struct Shortcuts {
     pub microphone: bool,
+    pub screen: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -129,6 +158,8 @@ pub struct Generation {
     work: Work,
     /// Set when the active pack has paraphrase matching: tried before any provider.
     semantic: Option<Arc<Resolver>>,
+    /// The request's snapshots, resolved from their IDs.
+    images: Vec<Arc<[u8]>>,
 }
 
 /// Provenance of an answer that came from the active interview pack, keyed to its exact turn.
@@ -167,6 +198,8 @@ pub struct View {
     pack: Option<PackRef>,
     anticipation: Option<Anticipation>,
     prepared_answers: Vec<PreparedAnswer>,
+    snapshots: Vec<SnapshotInfo>,
+    screen_consent: bool,
 }
 
 pub struct Desktop {
@@ -198,6 +231,10 @@ pub struct Desktop {
     warm: Option<(Recognizer, Instant)>,
     /// Streamed answer text the next tick still has to publish.
     answer_dirty: bool,
+    snapshots: Vec<ScreenShot>,
+    next_snapshot: u64,
+    screen_consent: bool,
+    screen_target: screen::Target,
 }
 
 impl Desktop {
@@ -226,6 +263,10 @@ impl Desktop {
             query_vectors: HashMap::new(),
             warm: None,
             answer_dirty: false,
+            snapshots: Vec::new(),
+            next_snapshot: 1,
+            screen_consent: false,
+            screen_target: screen::Target::default(),
         }))
     }
 
@@ -263,6 +304,18 @@ impl Desktop {
             }),
             anticipation: self.anticipation.clone(),
             prepared_answers: self.prepared_answers.clone(),
+            snapshots: self
+                .snapshots
+                .iter()
+                .map(|shot| SnapshotInfo {
+                    id: shot.id,
+                    at_ms: shot.at_ms,
+                    width: shot.width,
+                    height: shot.height,
+                    bytes: shot.png.len(),
+                })
+                .collect(),
+            screen_consent: self.screen_consent,
         }
     }
 
@@ -365,6 +418,7 @@ impl Desktop {
         self.anticipation = None;
         self.prepared_answers.clear();
         self.chosen = None;
+        self.snapshots.clear();
         Ok(())
     }
 
@@ -471,6 +525,48 @@ impl Desktop {
     pub fn set_answer_options(&mut self, options: AnswerOptions) {
         self.dialogue = options.dialogue;
         self.session.set_dialogue(options.dialogue);
+        self.screen_consent = options.screen_consent;
+        self.screen_target = options.screen_target;
+        if !options.screen_consent {
+            self.snapshots.clear();
+        }
+    }
+
+    /// What the next snapshot should show, if one may be taken now.
+    pub fn screen_target(&self) -> Result<screen::Target, String> {
+        if !self.screen_consent {
+            return Err("Allow screen snapshots first: press Capture screen in Focus.".into());
+        }
+        if self.snapshots.len() >= screen::MAX_SNAPSHOTS {
+            return Err("Remove a snapshot first. OpenKeet keeps up to 4.".into());
+        }
+        Ok(self.screen_target)
+    }
+
+    pub fn add_snapshot(&mut self, still: screen::Still) -> Result<(), String> {
+        self.screen_target()?;
+        self.snapshots.push(ScreenShot {
+            id: self.next_snapshot,
+            at_ms: elapsed_ms(self.clock),
+            width: still.width,
+            height: still.height,
+            png: still.png.into(),
+            thumbnail: still.thumbnail.into(),
+        });
+        self.next_snapshot += 1;
+        Ok(())
+    }
+
+    pub fn remove_snapshot(&mut self, id: u64) {
+        self.snapshots.retain(|shot| shot.id != id);
+    }
+
+    /// A small PNG of the snapshot as a data URL, for its chip.
+    pub fn thumbnail(&self, id: u64) -> Option<String> {
+        use base64::Engine;
+        let shot = self.snapshots.iter().find(|shot| shot.id == id)?;
+        let data = base64::engine::general_purpose::STANDARD.encode(&shot.thumbnail);
+        Some(format!("data:image/png;base64,{data}"))
     }
 
     pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
@@ -590,7 +686,7 @@ impl Desktop {
         let now = elapsed_ms(self.clock);
         let mut generation = None;
         if (self.provider.is_some() || self.prepared.is_some())
-            && let Some(work) = self.session.next_request(now)
+            && let Some(mut work) = self.session.next_request(now)
         {
             // An approved prepared answer is used at once, with no model call.
             let key = work.request.key;
@@ -612,10 +708,13 @@ impl Desktop {
             if let Some(hit) = local {
                 self.remember(key, hit);
             } else if self.provider.is_some() || semantic.is_some() {
+                // Snapshots go with every request until the user removes them.
+                work.request.snapshots = self.snapshots.iter().map(|shot| shot.id).collect();
                 generation = Some(Generation {
                     route: self.provider.clone(),
                     work,
                     semantic,
+                    images: self.snapshots.iter().map(|shot| shot.png.clone()).collect(),
                 });
             } else {
                 self.session
@@ -805,7 +904,7 @@ pub fn run_generation(
         let result = tokio::select! {
             biased;
             () = cancel => return,
-            answer = providers.answer(&route, &generation.work.request, |delta| {
+            answer = providers.answer(&route, &generation.work.request, &generation.images, |delta| {
                 let mut desktop = state.lock().expect("desktop session lock");
                 !generation.work.is_cancelled() && desktop.answer_delta(key, delta)
             }) => answer,
@@ -973,6 +1072,54 @@ mod tests {
                 microphone_on: false,
             }))
             .unwrap()
+    }
+
+    #[test]
+    fn snapshots_need_consent_stay_out_of_the_view_and_end_with_the_session() {
+        let shared = Desktop::shared();
+        let mut desktop = shared.lock().unwrap();
+        let still = || screen::Still {
+            width: 1_920,
+            height: 1_080,
+            png: vec![7; 2_000_000],
+            thumbnail: vec![1; 2_000],
+        };
+        assert!(
+            desktop.add_snapshot(still()).is_err(),
+            "not before the notice"
+        );
+        desktop.set_answer_options(AnswerOptions {
+            dialogue: true,
+            screen_consent: true,
+            screen_target: screen::Target::Window,
+        });
+        let empty = serde_json::to_vec(&desktop.view()).unwrap().len();
+        for _ in 0..screen::MAX_SNAPSHOTS {
+            desktop.add_snapshot(still()).unwrap();
+        }
+        assert!(desktop.add_snapshot(still()).is_err(), "at most four");
+        let full = serde_json::to_vec(&desktop.view()).unwrap().len();
+        assert!(
+            full - empty < 1_000,
+            "View carries metadata, not 8 MB of images"
+        );
+        assert!(
+            desktop
+                .thumbnail(1)
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        desktop.remove_snapshot(4);
+        desktop.provider = Some(Selection {
+            kind: crate::providers::ProviderKind::Ollama,
+            model: "local".into(),
+        });
+        desktop.ask("What is wrong here?").unwrap();
+        let generation = desktop.tick().1.expect("a provider request");
+        assert_eq!(generation.work.request.snapshots, [1, 2, 3]);
+        assert_eq!(generation.images.len(), 3);
+        desktop.clear().unwrap();
+        assert!(desktop.view().snapshots.is_empty());
     }
 
     #[test]

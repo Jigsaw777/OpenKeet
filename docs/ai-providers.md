@@ -15,7 +15,7 @@ OpenKeet uses two kinds of models. A **speech model** turns audio into text on y
 2. Open **Settings**, then **Answers**. Choose **Ollama**, select an installed local model, and use the **Use** button for Ollama. If the list is empty, select **Refresh models**.
 3. Return to **Session** and try a short typed question.
 
-OpenKeet connects to Ollama on `127.0.0.1:11434` and filters cloud model entries. Model downloads can take several gigabytes. Memory and response time depend on model size and hardware. Start with a small model. GPU acceleration depends on the runtime and hardware. After setup, local models and speech recognition can work offline.
+OpenKeet connects to Ollama on `127.0.0.1:11434` and filters cloud model entries. Screen snapshots need a model whose Ollama details list vision. Model downloads can take several gigabytes. Memory and response time depend on model size and hardware. Start with a small model. GPU acceleration depends on the runtime and hardware. After setup, local models and speech recognition can work offline.
 
 ## Claude Console with your own API key
 
