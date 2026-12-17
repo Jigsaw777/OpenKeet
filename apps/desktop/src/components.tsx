@@ -7,8 +7,10 @@ import { activity, microphoneState, sourceLabel } from "./protocol";
 
 export type Command = (name: string, args?: Record<string, unknown>) => Promise<boolean>;
 
-export function Icon({ name }: { name: "home" | "wave" | "settings" | "focus" | "arrow" | "sun" | "lock" | "clock" | "plug" }) {
+export function Icon({ name }: { name: "home" | "wave" | "settings" | "focus" | "arrow" | "sun" | "lock" | "clock" | "plug" | "mic" | "mic-off" }) {
   const paths = {
+    mic: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21",
+    "mic-off": "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16",
     home: "M3 11l9-7 9 7v8a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
     wave: "M3 12h4l2-6 4 12 2-8 2 2h4",
     settings: "M5 6h14M5 12h14M5 18h14M8 4v4m8 2v4m-5 2v4",
@@ -39,8 +41,8 @@ export function MicrophoneButton({ view, command }: { view: DesktopView; command
   if (state === "unavailable") return null;
   const on = state === "on";
   return <button className="mic-toggle" aria-pressed={on} disabled={view.stopping}
-    title={view.shortcuts?.microphone ? "Your microphone. Ctrl+Alt+M switches it." : "Your microphone"}
-    onClick={() => void command("set_microphone", { enabled: !on })}>{on ? "Mic on" : "Mic off"}</button>;
+    title={view.shortcuts?.microphone ? `Your microphone. ${view.shortcuts.microphone} switches it.` : "Your microphone"}
+    onClick={() => void command("set_microphone", { enabled: !on })}><Icon name={on ? "mic" : "mic-off"} />{on ? "Mic on" : "Mic off"}</button>;
 }
 
 export function Status({ view }: { view: DesktopView }) {
