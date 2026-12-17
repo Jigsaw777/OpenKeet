@@ -34,8 +34,17 @@ const MICROPHONE_KEY: Code = Code::KeyM;
 /// Takes a screen snapshot for the next answer requests.
 const SCREEN_KEY: Code = Code::KeyS;
 
-fn live_shortcut(key: Code) -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), key)
+/// Ctrl+Alt+key, then Ctrl+Alt+Shift+key for when another app already owns the first, each with
+/// the label the user types.
+fn live_shortcuts(key: Code, letter: char) -> [(Shortcut, String); 2] {
+    let both = Modifiers::CONTROL | Modifiers::ALT;
+    [
+        (Shortcut::new(Some(both), key), format!("Ctrl+Alt+{letter}")),
+        (
+            Shortcut::new(Some(both | Modifiers::SHIFT), key),
+            format!("Ctrl+Alt+Shift+{letter}"),
+        ),
+    ]
 }
 
 #[derive(Default)]
@@ -432,14 +441,24 @@ fn main() {
                     if live != registered {
                         registered = live;
                         let keys = handle.global_shortcut();
-                        let register = |key| live && keys.register(live_shortcut(key)).is_ok();
+                        // The first variant Windows grants, or none: the buttons always work.
+                        let register = |key, letter| {
+                            let mut variants = live_shortcuts(key, letter).into_iter();
+                            live.then(|| {
+                                variants.find(|(shortcut, _)| keys.register(*shortcut).is_ok())
+                            })
+                            .flatten()
+                            .map(|(_, label)| label)
+                        };
                         let shortcuts = Shortcuts {
-                            microphone: register(MICROPHONE_KEY),
-                            screen: register(SCREEN_KEY),
+                            microphone: register(MICROPHONE_KEY, 'M'),
+                            screen: register(SCREEN_KEY, 'S'),
                         };
                         if !live {
-                            for key in [MICROPHONE_KEY, SCREEN_KEY] {
-                                let _ = keys.unregister(live_shortcut(key));
+                            for (key, letter) in [(MICROPHONE_KEY, 'M'), (SCREEN_KEY, 'S')] {
+                                for (shortcut, _) in live_shortcuts(key, letter) {
+                                    let _ = keys.unregister(shortcut);
+                                }
                             }
                         }
                         let _ = update(&handle, &state, |desktop| {

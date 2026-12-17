@@ -116,10 +116,11 @@ fn yes() -> bool {
 
 /// Global shortcuts registered right now. They exist only while a session is live, so they do
 /// not take these keys from other apps the rest of the time.
-#[derive(Clone, Copy, Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct Shortcuts {
-    pub microphone: bool,
-    pub screen: bool,
+    /// The key to press, such as "Ctrl+Alt+M", or none when Windows gave none.
+    pub microphone: Option<String>,
+    pub screen: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -289,7 +290,7 @@ impl Desktop {
                 && self.session.capture_state() == CaptureState::Recovery,
             provider: self.provider.clone(),
             shortcut_available: self.shortcut_available,
-            shortcuts: self.shortcuts,
+            shortcuts: self.shortcuts.clone(),
             microphone: match self.config.as_ref().and_then(|c| c.microphone.as_ref()) {
                 None => MicrophoneState::Unavailable,
                 Some(_) if self.microphone_on => MicrophoneState::On,
