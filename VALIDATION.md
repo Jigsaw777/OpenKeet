@@ -41,3 +41,16 @@ November 4, 2026. Windows 11 25H2, build 26200.9711, Python 3.12.10.
 3. Connect a headset, route playback to it, refresh inputs, and select its system output. Load a speech model and play a known spoken clip. Confirm a rolling partial, a completed transcript, and no transcript during silence.
 4. Change the Windows default while listening to **System output (default)**. Confirm the app asks you to restart and then listens to the new default. Repeat with the headset explicitly selected and unplug it. Confirm a visible error, then refresh, select an available output, and restart.
 5. Check a signed-in provider and play a question with a late constraint. Confirm the provisional draft gives way to a checked revision and the session export contains the checked answer.
+
+## Desktop app: microphone switch
+
+December 17, 2026. Desktop debug build, Windows 11 build 26300.10251. Output `Speaker (Realtek(R) Audio)`, microphone `Microphone Array (Intel® Smart Sound Technology for Digital Microphones)`, Whisper `small.en`. A script drove the app through its own commands and read the microphone's Windows audio sessions to see whether OpenKeet still held it open.
+
+| Check | Observed result |
+| --- | --- |
+| **Mic off** mid-session | The app's capture session on the microphone ended within 1.5 s: the device was closed. The call kept being transcribed: frames kept rising and the session's ready time did not change, so the call capture and the speech model were not restarted. |
+| **Mic on** again | The microphone reopened in the same session. |
+| **Pause**, **Resume**, **Stop** | Pause closed the microphone, Resume reopened it as it was left, and Stop closed it and released the shortcut. |
+| Ctrl+Alt+M registration | Taken by OpenKeet only while a session was running or paused (Windows reported it in use), and free again after Stop. A key press could not be simulated from the test runner: injected keys did not reach any hotkey, including a test one. Press it once by hand to confirm. |
+| Windows echo cancellation | With the GameChat stream category, the microphone reported the echo-cancellation effect and let OpenKeet set the call's output as its reference. |
+| Ctrl+Alt+S | Already registered by another app on this PC. Screen snapshots will rely on the button here. |
