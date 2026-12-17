@@ -15,13 +15,39 @@ type Route = ProviderKind | "off";
 
 const names = { chatgpt: "ChatGPT / Codex", claude: "Claude", ollama: "Ollama" };
 
-export function ProviderSetup({ view, enabled, visible, command, done }: {
+const optionsKey = "copilot-answer-options";
+/** How answer requests are put together. Kept here and sent to the desktop when they change. */
+export type AnswerOptions = { dialogue: boolean };
+
+function storedOptions(): AnswerOptions {
+  try {
+    const saved = JSON.parse(localStorage.getItem(optionsKey) || "{}");
+    return { dialogue: saved.dialogue !== false };
+  } catch {
+    return { dialogue: true };
+  }
+}
+
+export function useAnswerOptions(enabled: boolean) {
+  const [options, setOptions] = useState(storedOptions);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!enabled) return;
+    localStorage.setItem(optionsKey, JSON.stringify(options));
+    void invoke("set_answer_options", { options }).then(() => setError(""), problem => setError(String(problem)));
+  }, [enabled, options]);
+  return { options, error, change: (fields: Partial<AnswerOptions>) => setOptions(current => ({ ...current, ...fields })) };
+}
+
+export function ProviderSetup({ view, enabled, visible, command, done, answerOptions }: {
   view: DesktopView;
   enabled: boolean;
   visible: boolean;
   command: Command;
   done: () => void;
+  answerOptions: ReturnType<typeof useAnswerOptions>;
 }) {
+  const { options } = answerOptions;
   const [connections, setConnections] = useState<Connections | null>(null);
   const [kind, setKind] = useState<Route>(view.provider?.kind ?? "off");
   const [models, setModels] = useState<Model[]>([]);
@@ -172,6 +198,12 @@ export function ProviderSetup({ view, enabled, visible, command, done }: {
       </div>
       {kind !== "ollama" && models.length > 0 && !active && <p className="subtle">
         Pressing Use {names[kind]} sends detected questions and recent transcript to {names[kind]} to write answers.</p>}
+    </>}
+    {kind !== "off" && <>
+      <label className="checkbox"><input type="checkbox" checked={options.dialogue} disabled={!enabled} aria-describedby="dialogue-help"
+        onChange={event => answerOptions.change({ dialogue: event.target.checked })} /> Send recent conversation with each request</label>
+      <p id="dialogue-help" className="subtle">Up to the last 24 turns: what the interviewer said, and what you said while your microphone was on. Answers then build on your points and use what they told you. Off sends only the question.</p>
+      {answerOptions.error && <p className="notice" role="alert">{answerOptions.error}</p>}
     </>}
     {(error || connections?.error) && <p className="notice" role="alert">{error || connections?.error}</p>}
     {notice && <p className="subtle" role="status">{notice}</p>}

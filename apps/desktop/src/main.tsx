@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AudioSetup, StartCard, useAudioSetup } from "./audio-setup";
 import { AnswerPanel, CaptureControls, Empty, Icon, LiveStatus, MicrophoneButton, Status, Transcript } from "./components";
-import { ProviderSetup } from "./provider-setup";
+import { ProviderSetup, useAnswerOptions } from "./provider-setup";
 import { SaveSession, SavedSessions } from "./saved-sessions";
 import { acceptView, answerOrigin, currentAnticipation, emptyView, providerLabel, sourceLabel, unansweredSpeech } from "./protocol";
 import { CommunityPage, ExperiencePage, PracticePage, PreparePage, usePrep } from "./prep";
@@ -51,6 +51,7 @@ function App() {
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const audio = useAudioSetup(desktop && !focusWindow);
   const prep = usePrep(desktop && !focusWindow);
+  const answerOptions = useAnswerOptions(desktop && !focusWindow);
   const [presetCommunity, setPresetCommunity] = useState<string | null>(null);
   const [practiceVoice, setPracticeVoice] = useState(false);
 
@@ -275,7 +276,7 @@ function App() {
       </nav>
     </div>}
     {(page === "providers" || providersOpened) && <div hidden={page !== "providers"}>
-      <ProviderSetup view={view} enabled={desktop} visible={page === "providers"} command={command} done={() => setPage("session")} />
+      <ProviderSetup view={view} enabled={desktop} visible={page === "providers"} command={command} done={() => setPage("session")} answerOptions={answerOptions} />
     </div>}
     {page === "audio" && <AudioSetup view={view} audio={audio} enabled={desktop} zoom={zoom} setZoom={setZoom} theme={theme} setTheme={setTheme}
       done={() => setPage("session")} />}

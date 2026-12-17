@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 
-use crate::providers::{ProviderHub, one_off};
+use crate::providers::{GENERAL_INSTRUCTIONS, ProviderHub, one_off};
 
 const MAX_REQUEST_BYTES: usize = 150_000;
 type Body = UnsyncBoxBody<Bytes, Infallible>;
@@ -215,7 +215,7 @@ async fn handle(
     if !input.stream {
         let _slot = slot;
         return match hub
-            .answer(&route, &question, |_| {
+            .answer_with(&route, &question, GENERAL_INSTRUCTIONS, |_| {
                 hub.selection().as_ref() == Some(&route)
             })
             .await
@@ -229,7 +229,7 @@ async fn handle(
         let _slot = slot;
         let result = tokio::select! {
             _ = send.closed() => return,
-            result = hub.answer(&route, &question, |text| {
+            result = hub.answer_with(&route, &question, GENERAL_INSTRUCTIONS, |text| {
                 hub.selection().as_ref() == Some(&route)
                     && send.try_send(line(answer(&route.model, text, false))).is_ok()
             }) => result,

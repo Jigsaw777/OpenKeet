@@ -155,6 +155,26 @@ pub struct AnswerRequest {
     pub span: Span,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<FollowUpContext>,
+    /// Recent finished conversation around the question, oldest first. Empty when the user
+    /// turned conversation context off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogue: Vec<Turn>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speaker {
+    /// The session's main source: the other person.
+    Interviewer,
+    /// The user's own microphone.
+    You,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Turn {
+    pub speaker: Speaker,
+    pub text: String,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

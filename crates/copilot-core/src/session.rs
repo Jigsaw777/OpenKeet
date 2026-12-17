@@ -16,6 +16,13 @@ const MAX_TRANSCRIPT_ROWS: usize = 256;
 const MAX_QUESTIONS: usize = 16;
 const MAX_HISTORY: usize = 32;
 const MAX_EVENTS: usize = 128;
+/// The user's microphone speech retained for turn-taking.
+const MAX_TURNS: usize = 32;
+/// Speech of the user's that takes the floor. "Okay" or "mm-hmm" while the interviewer pauses
+/// is shorter and leaves their question open.
+pub const MIN_TURN_MS: u64 = 1_500;
+pub const MAX_DIALOGUE_TURNS: usize = 24;
+pub const MAX_DIALOGUE_BYTES: usize = 6_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
@@ -25,6 +32,8 @@ pub struct Policy {
     pub follow_up_ms: u64,
     pub draft_after_ms: Option<u64>,
     pub answer_timeout_ms: u64,
+    /// Send recent conversation with each answer request.
+    pub dialogue: bool,
 }
 
 impl Default for Policy {
@@ -36,6 +45,7 @@ impl Default for Policy {
             follow_up_ms: 120_000,
             draft_after_ms: None,
             answer_timeout_ms: 15_000,
+            dialogue: true,
         }
     }
 }
@@ -88,6 +98,8 @@ pub struct Session {
     dropped_ms: u64,
     notice: Option<String>,
     side_lines: u64,
+    /// When the user spoke, known as soon as their speech ends: before its text is decoded.
+    turns: VecDeque<Span>,
 }
 
 impl Session {
@@ -110,7 +122,91 @@ impl Session {
             dropped_ms: 0,
             notice: None,
             side_lines: 0,
+            turns: VecDeque::new(),
         }
+    }
+
+    pub fn set_dialogue(&mut self, enabled: bool) {
+        self.policy.dialogue = enabled;
+    }
+
+    /// Notes that the user spoke over `span`. Their microphone's text is decoded after the call's
+    /// speech, so the interviewer's next line can arrive first; the span arrives before it.
+    pub fn observe_turn(&mut self, span: Span) {
+        if let Some(known) = self.turns.iter_mut().find(|t| t.start_ms == span.start_ms) {
+            known.end_ms = known.end_ms.max(span.end_ms);
+            return;
+        }
+        if self.turns.len() == MAX_TURNS {
+            self.turns.pop_front();
+        }
+        self.turns.push_back(span);
+    }
+
+    /// The user held the floor between `from` and `to`, so what follows is no continuation.
+    fn spoke_between(&self, from: u64, to: u64) -> bool {
+        self.turns.iter().any(|turn| {
+            turn.end_ms.saturating_sub(turn.start_ms) >= MIN_TURN_MS
+                && turn.end_ms > from
+                && turn.start_ms < to
+        })
+    }
+
+    /// Finished lines around `question`, by time, one turn per speaker change, newest kept.
+    fn dialogue(&self, question: &QuestionView) -> Vec<Turn> {
+        if !self.policy.dialogue {
+            return Vec::new();
+        }
+        let mut lines: Vec<&Utterance> = self
+            .transcript
+            .iter()
+            // The question's own words are sent as the question.
+            .filter(|line| {
+                line.you
+                    || line.span.start_ms < question.span.start_ms
+                    || line.span.start_ms > question.span.end_ms
+            })
+            .collect();
+        lines.sort_by_key(|line| line.span.start_ms);
+        let mut turns: Vec<Turn> = Vec::new();
+        for line in lines {
+            let speaker = if line.you {
+                Speaker::You
+            } else {
+                Speaker::Interviewer
+            };
+            match turns.last_mut() {
+                Some(last) if last.speaker == speaker => {
+                    last.text.push(' ');
+                    last.text.push_str(&line.text);
+                    last.span.end_ms = last.span.end_ms.max(line.span.end_ms);
+                }
+                _ => turns.push(Turn {
+                    speaker,
+                    text: line.text.clone(),
+                    span: line.span,
+                }),
+            }
+        }
+        let mut room = MAX_DIALOGUE_BYTES;
+        let mut kept = Vec::new();
+        for mut turn in turns.into_iter().rev().take(MAX_DIALOGUE_TURNS) {
+            if room == 0 {
+                break;
+            }
+            if turn.text.len() > room {
+                // The oldest turn that still fits in part keeps its latest words.
+                let mut cut = turn.text.len() - room;
+                while !turn.text.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                turn.text.drain(..cut);
+            }
+            room -= turn.text.len();
+            kept.push(turn);
+        }
+        kept.reverse();
+        kept
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -263,6 +359,7 @@ impl Session {
         if utterance.text.is_empty() || utterance.text.len() > MAX_UTTERANCE_BYTES {
             return;
         }
+        self.observe_turn(utterance.span);
         self.side_lines += 1;
         utterance.id = self.side_lines;
         utterance.revision = 1;
@@ -468,6 +565,7 @@ impl Session {
                     .view
                     .follow_up_to
                     .and_then(|prior| self.follow_up_context(prior)),
+                dialogue: self.dialogue(&q.view),
             },
             cancelled: Arc::new(AtomicBool::new(false)),
         };
@@ -586,12 +684,24 @@ impl Session {
                 utterance.span.start_ms.saturating_sub(q.view.span.end_ms),
             )
         });
-        let relation = boundary::relation(
+        let mut relation = boundary::relation(
             timing,
             &utterance.text,
             self.policy.continuation_ms,
             self.policy.follow_up_ms,
         );
+        // After the user answered, the interviewer's next words are a new turn: a follow-up if
+        // they ask something, otherwise context for the next request.
+        if relation == Relation::Continue
+            && previous
+                .is_some_and(|q| self.spoke_between(q.view.span.end_ms, utterance.span.start_ms))
+        {
+            relation = if boundary::invites_reply(&utterance.text) {
+                Relation::FollowUp
+            } else {
+                Relation::Ignore
+            };
+        }
         match relation {
             Relation::Ignore => Ok(None),
             Relation::New | Relation::FollowUp => {

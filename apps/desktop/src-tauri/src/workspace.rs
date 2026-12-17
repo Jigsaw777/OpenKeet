@@ -74,6 +74,18 @@ enum MicrophoneState {
     Unavailable,
 }
 
+/// How answer requests are put together. The renderer keeps these and sends them at start.
+#[derive(Clone, Copy, Deserialize)]
+pub struct AnswerOptions {
+    /// Send recent conversation with each request.
+    #[serde(default = "yes")]
+    dialogue: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
 /// Global shortcuts registered right now. They exist only while a session is live, so they do
 /// not take these keys from other apps the rest of the time.
 #[derive(Clone, Default, Serialize)]
@@ -175,6 +187,8 @@ pub struct Desktop {
     shortcuts: Shortcuts,
     /// The user's microphone switch. It outlasts pause and resume within a session.
     microphone_on: bool,
+    /// Send recent conversation with each request, in every session.
+    dialogue: bool,
     prepared: Option<Arc<Resolver>>,
     anticipation: Option<Anticipation>,
     prepared_answers: Vec<PreparedAnswer>,
@@ -205,6 +219,7 @@ impl Desktop {
             shortcut_available: false,
             shortcuts: Shortcuts::default(),
             microphone_on: false,
+            dialogue: true,
             prepared: None,
             anticipation: None,
             prepared_answers: Vec::new(),
@@ -341,6 +356,7 @@ impl Desktop {
         self.clock = Instant::now();
         self.session.cancel_answer();
         self.session = Session::new(self.serial, source, policy);
+        self.session.set_dialogue(self.dialogue);
         self.mode = mode;
         self.config = None;
         self.warm = None;
@@ -451,6 +467,11 @@ impl Desktop {
     /// A session is running, paused or waiting for a retry: the live shortcuts apply.
     pub fn live(&self) -> bool {
         matches!(self.mode, Mode::Audio) && self.config.is_some()
+    }
+
+    pub fn set_answer_options(&mut self, options: AnswerOptions) {
+        self.dialogue = options.dialogue;
+        self.session.set_dialogue(options.dialogue);
     }
 
     pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
@@ -686,6 +707,11 @@ impl Desktop {
             AudioEvent::Notice { message } => {
                 self.session.note_audio_gap(Span::at(now), 0, message);
                 Ok(())
+            }
+            AudioEvent::MicrophoneSpeech { span } => {
+                // Nothing to show yet: the line's text follows.
+                self.session.observe_turn(span);
+                return None;
             }
             AudioEvent::MicrophoneStopped { message } => {
                 self.microphone_on = false;

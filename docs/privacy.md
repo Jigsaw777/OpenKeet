@@ -13,6 +13,7 @@ A local speech model processes audio in memory. The app keeps a bounded working 
 - **Transcription only** leaves the answer route off.
 - **Ollama** receives text through the service on your PC. Choose an installed local model.
 - **ChatGPT or Claude Console** receives the question or text you submit and linked question-and-answer context when applicable. If you use an action that asks about transcript text, that text is included. Audio stays with the local speech decoder.
+- **Recent conversation.** Each answer request also carries up to the last 24 finished turns of the conversation, about 6,000 characters: the interviewer's lines and, while your microphone is on, yours, labelled **Interviewer** and **You**. Live previews are never sent. Turn this off in **Settings → Answers** with **Send recent conversation with each request**; requests then carry only the question, as before.
 
 The provider notice appears before you activate a cloud route. If automatic answers are enabled, detected questions can trigger these requests. Provider terms and account controls apply to text sent to cloud services. Switching routes or disconnecting affects future requests. [Provider setup](ai-providers.md)
 
