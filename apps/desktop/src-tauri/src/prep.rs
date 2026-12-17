@@ -26,7 +26,7 @@ use tauri::{AppHandle, Manager, State, async_runtime::spawn_blocking, ipc::Respo
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
-    providers::{ProviderHub, Selection, one_off},
+    providers::{GENERAL_INSTRUCTIONS, ProviderHub, Selection, one_off},
     workspace::Shared,
 };
 
@@ -1331,7 +1331,7 @@ pub async fn prep_draft_with_ai(
         .map_err(|_| "Interview prep worker failed.")??
     };
     let text = providers
-        .answer(&route, &one_off(prompt), |_| true)
+        .answer_with(&route, &one_off(prompt), GENERAL_INSTRUCTIONS, |_| true)
         .await
         .map_err(|e| e.message().to_owned())?;
     let unsupported: Vec<String> = text

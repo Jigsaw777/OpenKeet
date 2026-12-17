@@ -26,7 +26,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use workspace::{CaptureConfig, Desktop, Shared, Shortcuts, View, emit, update};
+use workspace::{AnswerOptions, CaptureConfig, Desktop, Shared, Shortcuts, View, emit, update};
 
 /// Switches the user's microphone. Registered only while a session is live.
 const MICROPHONE_KEY: Code = Code::KeyM;
@@ -81,6 +81,18 @@ fn stop_capture(app: AppHandle, state: State<'_, Shared>) -> Result<View, String
 #[tauri::command]
 fn set_microphone(app: AppHandle, state: State<'_, Shared>, enabled: bool) -> Result<View, String> {
     update(&app, &state, |desktop| desktop.set_microphone(enabled))
+}
+
+#[tauri::command]
+fn set_answer_options(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    options: AnswerOptions,
+) -> Result<View, String> {
+    update(&app, &state, |desktop| {
+        desktop.set_answer_options(options);
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -387,6 +399,7 @@ fn main() {
             pause_capture,
             stop_capture,
             set_microphone,
+            set_answer_options,
             ask,
             request_detected,
             cancel_answer,

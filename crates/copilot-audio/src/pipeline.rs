@@ -251,6 +251,9 @@ fn segment(
                     message: "Your microphone keeps hearing the call, so those lines are dropped. Wear headphones to keep your side.".into(),
                 });
             }
+            if echoes == 0 {
+                all(AudioEvent::MicrophoneSpeech { span: ended.span });
+            }
         }
         finish(&jobs, load, id, ended, clock, you)
     };
@@ -773,8 +776,10 @@ mod tests {
         let mine = std::sync::Mutex::new(Vec::new());
         let stopped = std::sync::Mutex::new(Vec::new());
         let report = |event: AudioEvent| match event {
+            // The span comes first, before the line is decoded.
+            AudioEvent::MicrophoneSpeech { span } => mine.lock().unwrap().push(Err(span)),
             AudioEvent::Transcript { utterance, .. } if utterance.you => {
-                mine.lock().unwrap().push(utterance)
+                mine.lock().unwrap().push(Ok(utterance))
             }
             AudioEvent::MicrophoneStopped { message } => stopped.lock().unwrap().push(message),
             _ => {}
@@ -823,8 +828,11 @@ mod tests {
         )
         .unwrap();
         let mine = mine.into_inner().unwrap();
-        assert_eq!(mine.len(), 1, "the open line ended when the device closed");
-        assert_eq!(mine[0].stability, copilot_core::Stability::Final);
+        let [Err(span), Ok(line)] = &mine[..] else {
+            panic!("one line, its span first: {mine:?}");
+        };
+        assert_eq!(line.stability, copilot_core::Stability::Final);
+        assert_eq!(*span, line.span);
         assert_eq!(stopped.into_inner().unwrap(), ["Microphone unplugged"]);
         assert!(!microphone.is_on());
     }

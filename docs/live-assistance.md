@@ -9,6 +9,8 @@ OpenKeet follows a live interview as it happens. It transcribes the selected aud
 5. If a notice says the output is muted or at zero volume, turn its sound on or switch to headphones. A muted output can reach OpenKeet as silence.
 6. If the audio device drops out mid-session, OpenKeet reopens it up to three times and then switches to the Windows default device of the same kind. A notice says audio was interrupted. If that also fails, the session stops with **Retry same source**. A microphone failure only ends the **You** lines: the button returns to **Mic off**, and **Mic on** tries the microphone again.
 
+Answers see the recent conversation, so they build on what you already said and use constraints the interviewer gave earlier. When you answer and the interviewer then asks more, that becomes a new follow-up question instead of a revision of the old one. Turn this off with **Send recent conversation with each request** in **Settings → Answers**.
+
 Question detection can miss short follow-ups or misread a statement as a question. Check the transcript and the current question before relying on a suggestion. Select **Transcription only** for a session without AI answers.
 
 After stopping, save to **History** only if you want to keep the retained text. [What OpenKeet processes and stores](privacy.md)

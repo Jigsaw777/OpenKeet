@@ -284,7 +284,7 @@ fn starts_with(text: &str, prefix: &str) -> bool {
 /// every sentence after its filler words, any question mark, and direct requests anywhere
 /// ("I see you were at Google, can you tell me…"). Commas are not split: "…, which was hard"
 /// is a relative clause, not a question.
-fn invites_reply(raw: &str) -> bool {
+pub(crate) fn invites_reply(raw: &str) -> bool {
     let anywhere = format!(" {} ", normalized(raw));
     raw.contains('?')
         || YOU_REQUESTS

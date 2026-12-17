@@ -6,4 +6,4 @@ mod protocol;
 mod session;
 
 pub use protocol::*;
-pub use session::{Policy, Session, Work};
+pub use session::{MAX_DIALOGUE_BYTES, MAX_DIALOGUE_TURNS, MIN_TURN_MS, Policy, Session, Work};

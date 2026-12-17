@@ -96,6 +96,11 @@ pub enum AudioEvent {
         span: Span,
         dropped_ms: u64,
     },
+    /// The user's microphone heard a line kept for decoding. Reported before its text, which
+    /// waits for the call's speech: who spoke when is known in time for the call's next line.
+    MicrophoneSpeech {
+        span: Span,
+    },
     /// The optional microphone lane ended. The session's main source keeps running.
     MicrophoneStopped {
         message: String,

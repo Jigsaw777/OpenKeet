@@ -1,6 +1,6 @@
 use copilot_core::{
     AnswerFailure, AnswerMode, AnswerStatus, CaptureState, Policy, QuestionPhase, Session, Source,
-    Span, Stability, Utterance,
+    Span, Speaker, Stability, Utterance,
 };
 
 /// Answers every due request with its question text, standing in for a provider.
@@ -605,4 +605,183 @@ fn full_transcript_and_manual_question_support_legacy_length() {
     let work = session.next_request(3_000).unwrap();
     assert_eq!(work.request.question, full);
     assert_eq!(work.request.source, Source::TYPED);
+}
+
+fn yours(text: &str, start: u64, end: u64) -> Utterance {
+    Utterance {
+        you: true,
+        ..transcript(0, 1, start, end, Stability::Final, text)
+    }
+}
+
+#[test]
+fn your_turn_ends_their_question_in_either_arrival_order() {
+    // Your microphone is decoded after the call's speech, so its text can arrive after the
+    // interviewer's next line. Its span is reported first and decides the turn either way.
+    for span_first in [false, true] {
+        let mut session = setup(Policy::default());
+        let speak = |session: &mut Session, line: Utterance| {
+            if span_first {
+                session.observe_turn(line.span);
+                Some(line)
+            } else {
+                session.ingest_side(line);
+                None
+            }
+        };
+        final_text(
+            &mut session,
+            1,
+            0,
+            3_800,
+            "How would you find the first non-repeating character in a string?",
+        );
+        let late = speak(
+            &mut session,
+            yours(
+                "I'd count characters in a hash map, then scan again for the first count of one.",
+                4_000,
+                6_200,
+            ),
+        );
+        answer_due(&mut session, 7_100);
+        // Within the 5 s continuation window, but after your answer: a linked follow-up.
+        final_text(
+            &mut session,
+            2,
+            7_500,
+            9_000,
+            "And can it be done in one pass?",
+        );
+        let second = session.snapshot().question.unwrap();
+        assert_eq!(
+            (second.id, second.revision, second.follow_up_to),
+            (2, 1, Some(1))
+        );
+        assert_eq!(
+            session.snapshot().history[0].answer.status,
+            AnswerStatus::Checked
+        );
+        answer_due(&mut session, 12_300);
+        let late_too = speak(
+            &mut session,
+            yours("Can I assume lowercase ASCII only?", 9_500, 11_500),
+        );
+        // Not a question: no revision, no superseded answer. It stays as context.
+        final_text(
+            &mut session,
+            3,
+            12_500,
+            13_500,
+            "And the input is lowercase ASCII only.",
+        );
+        for line in [late, late_too].into_iter().flatten() {
+            session.ingest_side(line);
+        }
+        let current = session.snapshot().question.unwrap();
+        assert_eq!((current.id, current.revision), (2, 1));
+        assert_eq!(current.answer.unwrap().status, AnswerStatus::Checked);
+        session.ask("Write the code.", 14_000).unwrap();
+        let dialogue = session.next_request(14_000).unwrap().request.dialogue;
+        let said: Vec<_> = dialogue
+            .iter()
+            .map(|t| (t.speaker, t.text.as_str()))
+            .collect();
+        assert_eq!(
+            said[said.len() - 2..],
+            [
+                (Speaker::You, "Can I assume lowercase ASCII only?"),
+                (
+                    Speaker::Interviewer,
+                    "And the input is lowercase ASCII only."
+                )
+            ],
+            "ordered by when it was said, span_first: {span_first}"
+        );
+    }
+    // A short "okay" is not a turn: the interviewer's next words still continue the question.
+    let mut session = setup(Policy::default());
+    final_text(
+        &mut session,
+        1,
+        0,
+        2_000,
+        "How does a hash map handle collisions?",
+    );
+    session.ingest_side(yours("Okay.", 2_300, 2_900));
+    final_text(&mut session, 2, 3_200, 4_500, "And with open addressing.");
+    assert_eq!(session.snapshot().question.unwrap().revision, 2);
+}
+
+#[test]
+fn dialogue_is_ordered_merged_bounded_and_can_be_turned_off() {
+    let mut session = Session::new(3, Source::REPLAY, Policy::default());
+    session.set_capture(CaptureState::Capturing, 0);
+    let mut id = 0;
+    let mut said = |session: &mut Session, start: u64, text: &str| {
+        id += 1;
+        final_text(session, id, start, start + 900, text);
+    };
+    for n in 0..20 {
+        let at = n * 10_000;
+        said(
+            &mut session,
+            at,
+            &format!("We deploy on Fridays, week {n}."),
+        );
+        said(&mut session, at + 1_000, "Staging comes first.");
+        session.ingest_side(yours(
+            &format!("Understood, week {n}."),
+            at + 4_000,
+            at + 6_000,
+        ));
+    }
+    session
+        .ingest(transcript(
+            1_000,
+            1,
+            300_000,
+            301_000,
+            Stability::Interim,
+            "half a thought",
+        ))
+        .unwrap();
+    session.ask("Summarize the plan.", 310_000).unwrap();
+    let work = session.next_request(310_000).unwrap();
+    let turns = &work.request.dialogue;
+    assert_eq!(turns.len(), copilot_core::MAX_DIALOGUE_TURNS);
+    assert_eq!(
+        turns[0].text,
+        "We deploy on Fridays, week 8. Staging comes first."
+    );
+    assert_eq!(turns.last().unwrap().text, "Understood, week 19.");
+    assert!(
+        turns
+            .windows(2)
+            .all(|t| t[0].speaker != t[1].speaker && t[0].span.start_ms < t[1].span.start_ms)
+    );
+    assert!(!turns.iter().any(|t| t.text.contains("half a thought")));
+    session.complete(work.request.key, 310_000, Ok("Plan.".into()));
+    // Long turns: the newest fit, the oldest that fits in part keeps its latest words.
+    said(&mut session, 320_000, &"a".repeat(3_500));
+    session.ingest_side(yours(&"b".repeat(3_500), 325_000, 330_000));
+    session.ask("Summarize again.", 340_000).unwrap();
+    let work = session.next_request(340_000).unwrap();
+    let turns = &work.request.dialogue;
+    assert_eq!(
+        turns.iter().map(|t| t.text.len()).sum::<usize>(),
+        copilot_core::MAX_DIALOGUE_BYTES
+    );
+    assert_eq!(turns.len(), 2);
+    session.complete(work.request.key, 340_000, Ok("Plan.".into()));
+    session.set_dialogue(false);
+    session.ask("And now?", 350_000).unwrap();
+    let request = session.next_request(350_000).unwrap().request;
+    assert!(request.dialogue.is_empty());
+    assert!(
+        !serde_json::to_string(&request)
+            .unwrap()
+            .contains("dialogue"),
+        "the request is unchanged"
+    );
 }
