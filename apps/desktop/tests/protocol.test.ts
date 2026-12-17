@@ -14,11 +14,12 @@ test("the renderer rejects older updates, sequences, and sessions", () => {
   assert.equal(acceptView(active, update(11, 2, 7)), active);
 });
 
-test("a view from an older build has no microphone switch or snapshots", () => {
-  const { microphone: _, shortcuts: __, snapshots: ___, screen_consent: ____, ...older } = emptyView;
+test("a view from an older build has no microphone switch, snapshots or coding round", () => {
+  const { microphone: _, shortcuts: __, snapshots: ___, screen_consent: ____, coding: _____, ...older } = emptyView;
   assert.equal(microphoneState(older), "unavailable");
   assert.deepEqual(older.snapshots ?? [], []);
   assert.equal(Boolean(older.screen_consent), false);
+  assert.equal(older.coding ?? null, null);
   assert.equal(microphoneState({ ...emptyView, microphone: "on" }), "on");
 });
 

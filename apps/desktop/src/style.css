@@ -340,6 +340,9 @@ meter::-webkit-meter-optimum-value { background: var(--accent); }
 .snapshot-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .snapshot-chip { display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .5rem .15rem .2rem; border: 1px solid var(--rule); border-radius: 999px; background: var(--soft); font-size: .78rem; }
 .snapshot-chip img { height: 1.6rem; max-width: 3rem; object-fit: cover; border-radius: .4rem; }
+.coding { display: grid; gap: var(--space-2); justify-items: start; }
+.coding-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.problem-text { white-space: pre-wrap; max-height: 9rem; overflow: auto; font-size: .86rem; }
 .saved-transcript { display: grid; gap: var(--space-2); max-height: 45dvh; overflow: auto; }
 .saved-answer { padding-block: var(--space-2); border-top: 1px solid var(--rule); }
 .saved-answer p { white-space: pre-wrap; }

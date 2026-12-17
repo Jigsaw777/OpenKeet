@@ -5,7 +5,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AudioSetup, StartCard, useAudioSetup } from "./audio-setup";
-import { AnswerPanel, CaptureControls, Empty, Icon, LiveStatus, MicrophoneButton, ScreenControls, Status, Transcript } from "./components";
+import { AnswerPanel, CaptureControls, CodingControls, Empty, Icon, LiveStatus, MicrophoneButton, ProblemCard, ScreenControls, Status, Transcript } from "./components";
 import { ProviderSetup, screenNotice, useAnswerOptions } from "./provider-setup";
 import { SaveSession, SavedSessions } from "./saved-sessions";
 import { acceptView, answerOrigin, currentAnticipation, emptyView, providerLabel, sourceLabel, unansweredSpeech } from "./protocol";
@@ -132,7 +132,7 @@ function App() {
         source: { kind: selected.kind, endpoint_id: selected.id }, engine: prefs.engine,
         model_path: prefs.model.trim(), vocabulary: prefs.vocabulary.trim(),
         short_followups: prefs.shortFollowups, auto_answer: prefs.autoAnswer && Boolean(view.provider || view.pack),
-        consent: true, microphone: audio.microphone?.id ?? null, microphone_on: prefs.withMicrophone,
+        consent: true, microphone: audio.microphone?.id ?? null, microphone_on: prefs.withMicrophone, coding_round: prefs.codingRound,
       } })) {
         setPrompt("");
         setPromptOpen(false);
@@ -207,6 +207,7 @@ function App() {
       <label className="opacity">Opacity <input type="range" min={30} max={100} step={5} value={opacity} aria-label="Window opacity"
         onChange={event => setOpacity(Number(event.target.value))} /></label></div>
     <ScreenControls view={view} command={command} notice={screenNotice(view.provider?.kind)} allow={() => answerOptions.change({ screen_consent: true })} />
+    {answers && <CodingControls view={view} command={command} />}
     {feedback}<AnswerPanel question={session.question} copy={text => void copy(text)} command={command} connected={answers} compact answerHeard={answerHeard}
       origin={origin} anticipation={anticipation}
       footer={<button onClick={() => void command("show_workspace")}>{running ? "Main window" : "New session"} <Icon name="arrow" /></button>} />
@@ -244,6 +245,7 @@ function App() {
         </select>
         <p className="subtle">Approved answers from the pack appear at once, labeled "From your prepared pack", with no AI call. Use live help only where the interview allows it.</p>
       </div>}
+      {hasSession && view.coding && <ProblemCard view={view} command={command} />}
       {(hasSession || answers) && <details className="card history" open={promptOpen} onToggle={event => setPromptOpen(event.currentTarget.open)}>
         <summary>Ask a question</summary>
         <form className="prompt" onSubmit={submit}><label htmlFor="manual-question">Question</label>
