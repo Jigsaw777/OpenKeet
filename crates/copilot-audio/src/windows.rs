@@ -290,11 +290,15 @@ pub(crate) fn capture(
                         let gap = last_driver_end
                             .filter(|_| timestamp_valid)
                             .map(|end| timestamp.saturating_sub(end) / 10_000);
-                        let Some(short) = gap.filter(|ms| *ms <= FRAME_MS) else {
-                            return Err(AudioError { message: "Windows reported an audio discontinuity. Restart capture to resume cleanly.".into(), dropped_ms: gap.unwrap_or(0), device: true });
-                        };
                         // A gap of up to one frame is filled with silence and not reported: it cannot
-                        // change what is transcribed, and drivers flag one as playback starts.
+                        // change what is transcribed, and drivers flag one as playback starts. The
+                        // user's microphone only loses a moment of their side, so it fills up to half
+                        // a second and goes on; the call stops instead of stitching its transcript.
+                        let short = match gap {
+                            Some(ms) if ms <= FRAME_MS => ms,
+                            gap if echo.is_some() => gap.unwrap_or(0).min(500),
+                            gap => return Err(AudioError { message: "Windows reported an audio discontinuity. Restart capture to resume cleanly.".into(), dropped_ms: gap.unwrap_or(0), device: true }),
+                        };
                         for _ in 0..short * u64::from(SAMPLE_RATE) / 1_000 {
                             frames.push(0)?;
                         }
