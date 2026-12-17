@@ -166,7 +166,7 @@ export function StartCard({ view, audio, enabled, starting, start, connect }: {
         {audio.microphone && <>
           <label className="checkbox"><input type="checkbox" checked={prefs.withMicrophone} disabled={disabled} aria-describedby="with-microphone-help"
             onChange={event => audio.change({ withMicrophone: event.target.checked })} /> Also transcribe my microphone</label>
-          <p id="with-microphone-help" className="subtle">Your side appears as You and is never read as a question. Wear headphones, or the microphone hears the call too.</p>
+          <p id="with-microphone-help" className="subtle">Your side appears as You and is never read as a question. Switch it during the session with Mic on or Mic off, or <kbd>Ctrl+Alt+M</kbd>. Wear headphones, or the microphone hears the call too.</p>
         </>}
       </li>
       <li className={modelReady ? "done" : undefined}>

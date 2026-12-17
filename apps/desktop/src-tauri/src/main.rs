@@ -26,7 +26,23 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use workspace::{CaptureConfig, Desktop, Shared, View, emit, update};
+use workspace::{CaptureConfig, Desktop, Shared, Shortcuts, View, emit, update};
+
+/// Switches the user's microphone. Registered only while a session is live.
+const MICROPHONE_KEY: Code = Code::KeyM;
+
+/// Ctrl+Alt+key, then Ctrl+Alt+Shift+key for when another app already owns the first, each with
+/// the label the user types.
+fn live_shortcuts(key: Code, letter: char) -> [(Shortcut, String); 2] {
+    let both = Modifiers::CONTROL | Modifiers::ALT;
+    [
+        (Shortcut::new(Some(both), key), format!("Ctrl+Alt+{letter}")),
+        (
+            Shortcut::new(Some(both | Modifiers::SHIFT), key),
+            format!("Ctrl+Alt+Shift+{letter}"),
+        ),
+    ]
+}
 
 #[derive(Default)]
 struct LastSurface(AtomicBool);
@@ -69,6 +85,11 @@ fn pause_capture(app: AppHandle, state: State<'_, Shared>) -> Result<View, Strin
 #[tauri::command]
 fn stop_capture(app: AppHandle, state: State<'_, Shared>) -> Result<View, String> {
     update(&app, &state, |desktop| desktop.stop(false))
+}
+
+#[tauri::command]
+fn set_microphone(app: AppHandle, state: State<'_, Shared>, enabled: bool) -> Result<View, String> {
+    update(&app, &state, |desktop| desktop.set_microphone(enabled))
 }
 
 #[tauri::command]
@@ -269,8 +290,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
-                    if event.state() == ShortcutState::Pressed {
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    if shortcut.key == MICROPHONE_KEY {
+                        let _ = update(app, &app.state::<Shared>(), Desktop::toggle_microphone);
+                    } else {
                         restore_last_surface(app);
                     }
                 })
@@ -319,11 +345,42 @@ fn main() {
             reveal(&main).map_err(std::io::Error::other)?;
             let handle = app.handle().clone();
             thread::spawn(move || {
+                let mut registered = false;
                 loop {
                     thread::sleep(Duration::from_millis(50));
-                    let (view, generation) = state.lock().expect("desktop session lock").tick();
+                    let (view, generation, live) = {
+                        let mut desktop = state.lock().expect("desktop session lock");
+                        let (view, generation) = desktop.tick();
+                        (view, generation, desktop.live())
+                    };
                     if let Some(view) = view {
                         emit(&handle, &view);
+                    }
+                    // Outside the session lock: registration waits for the UI thread.
+                    if live != registered {
+                        registered = live;
+                        let keys = handle.global_shortcut();
+                        // The first variant Windows grants, or none: the buttons always work.
+                        let register = |key, letter| {
+                            let mut variants = live_shortcuts(key, letter).into_iter();
+                            live.then(|| {
+                                variants.find(|(shortcut, _)| keys.register(*shortcut).is_ok())
+                            })
+                            .flatten()
+                            .map(|(_, label)| label)
+                        };
+                        let shortcuts = Shortcuts {
+                            microphone: register(MICROPHONE_KEY, 'M'),
+                        };
+                        if !live {
+                            for (shortcut, _) in live_shortcuts(MICROPHONE_KEY, 'M') {
+                                let _ = keys.unregister(shortcut);
+                            }
+                        }
+                        let _ = update(&handle, &state, |desktop| {
+                            desktop.set_shortcuts(shortcuts);
+                            Ok(())
+                        });
                     }
                     if let Some(generation) = generation {
                         workspace::run_generation(
@@ -348,6 +405,7 @@ fn main() {
             resume_capture,
             pause_capture,
             stop_capture,
+            set_microphone,
             ask,
             request_detected,
             cancel_answer,

@@ -2,7 +2,8 @@ use std::time::Instant;
 
 use copilot_core::{Source, SourceKind, Span};
 use wasapi::{
-    DeviceEnumerator, DeviceState, Direction, SampleType, StreamMode, WasapiError, WaveFormat,
+    AudioClientProperties, DeviceEnumerator, DeviceState, Direction, SampleType, StreamCategory,
+    StreamMode, WasapiError, WaveFormat,
 };
 use windows::Win32::{
     Media::Audio::{
@@ -106,6 +107,8 @@ impl Frames<'_> {
     }
 }
 
+/// `echo` is the call's output when `source` is the user's microphone: the reference for Windows'
+/// own echo cancellation, where the microphone offers it.
 pub(crate) fn capture(
     source: Source,
     clock: Instant,
@@ -113,6 +116,7 @@ pub(crate) fn capture(
     producer: &Producer,
     report: &impl Fn(AudioEvent),
     lost_ms: Option<u64>,
+    echo: Option<&Source>,
 ) -> Result<(), AudioError> {
     let _apartment = Apartment::enter()?;
     let direction = match source.kind {
@@ -135,6 +139,12 @@ pub(crate) fn capture(
     }
     let id = device.get_id().map_err(unavailable)?;
     let mut client = device.get_iaudioclient().map_err(unavailable)?;
+    if echo.is_some() {
+        // Windows runs echo cancellation on chat streams. Unlike Communications, GameChat does not
+        // turn other sounds down, and the call is one of them. Older builds ignore it.
+        let chat = AudioClientProperties::new().set_category(StreamCategory::GameChat);
+        let _ = client.set_properties(chat);
+    }
     let mix = client.get_mixformat().map_err(unavailable)?;
     let channels = usize::from(mix.get_nchannels());
     if !(1..=32).contains(&channels) {
@@ -164,6 +174,14 @@ pub(crate) fn capture(
     client
         .initialize_client(&format, &Direction::Capture, &mode)
         .map_err(unavailable)?;
+    // Cancel the call's sound from the microphone. Without the effect (before build 22621, or a
+    // microphone without it) the echo heuristic in the pipeline still applies.
+    if let Some(call) = echo
+        && client.is_aec_supported().unwrap_or(false)
+        && let Ok(control) = client.get_aec_control()
+    {
+        let _ = control.set_echo_cancellation_render_endpoint(call.endpoint_id.clone());
+    }
     let event = client.set_get_eventhandle().map_err(unavailable)?;
     // SAFETY: the shared-mode client is initialized for capture and owned by this COM thread.
     let capture: IAudioCaptureClient =
@@ -272,11 +290,15 @@ pub(crate) fn capture(
                         let gap = last_driver_end
                             .filter(|_| timestamp_valid)
                             .map(|end| timestamp.saturating_sub(end) / 10_000);
-                        let Some(short) = gap.filter(|ms| *ms <= FRAME_MS) else {
-                            return Err(AudioError { message: "Windows reported an audio discontinuity. Restart capture to resume cleanly.".into(), dropped_ms: gap.unwrap_or(0), device: true });
-                        };
                         // A gap of up to one frame is filled with silence and not reported: it cannot
-                        // change what is transcribed, and drivers flag one as playback starts.
+                        // change what is transcribed, and drivers flag one as playback starts. The
+                        // user's microphone only loses a moment of their side, so it fills up to half
+                        // a second and goes on; the call stops instead of stitching its transcript.
+                        let short = match gap {
+                            Some(ms) if ms <= FRAME_MS => ms,
+                            gap if echo.is_some() => gap.unwrap_or(0).min(500),
+                            gap => return Err(AudioError { message: "Windows reported an audio discontinuity. Restart capture to resume cleanly.".into(), dropped_ms: gap.unwrap_or(0), device: true }),
+                        };
                         for _ in 0..short * u64::from(SAMPLE_RATE) / 1_000 {
                             frames.push(0)?;
                         }

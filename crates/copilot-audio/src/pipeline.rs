@@ -35,6 +35,8 @@ const PART_PAUSE: usize = 4;
 const FIRST_PREVIEW_MS: u64 = 1_400;
 /// A shorter microphone sound is a click or a cough, not a line worth keeping.
 const MIN_SIDE_MS: u64 = 600;
+/// Microphone lines dropped as echo in a row before the user is told to wear headphones.
+const ECHO_NOTICE: usize = 3;
 
 #[derive(Clone, Copy)]
 pub struct StreamOptions {
@@ -56,6 +58,8 @@ struct Frame {
     samples: [i16; SAMPLES],
     span: Span,
     dropped_ms: Option<u64>,
+    /// No audio, only a mark that the device closed: the open utterance ends here.
+    end: bool,
 }
 
 pub(crate) struct Producer(SyncSender<Frame>);
@@ -67,10 +71,23 @@ impl Producer {
         span: Span,
         dropped_ms: Option<u64>,
     ) -> Result<(), AudioError> {
-        self.0.try_send(Frame { samples, span, dropped_ms }).map_err(|error| match error {
+        self.0.try_send(Frame { samples, span, dropped_ms, end: false }).map_err(|error| match error {
             TrySendError::Full(_) => AudioError { message: "Capture backlog filled. Audio was interrupted. Restart and try a faster model.".into(), dropped_ms: FRAME_MS + dropped_ms.unwrap_or(0), device: false },
             TrySendError::Disconnected(_) => AudioError::new("Audio processing stopped."),
         })
+    }
+
+    /// Ends the utterance in progress now. After a device closes, no quiet frames come to end it.
+    pub(crate) fn end(&self) -> Result<(), AudioError> {
+        let mark = Frame {
+            samples: [0; SAMPLES],
+            span: Span::at(0),
+            dropped_ms: None,
+            end: true,
+        };
+        self.0
+            .send(mark)
+            .map_err(|_| AudioError::new("Audio processing stopped."))
     }
 }
 
@@ -93,6 +110,17 @@ struct Segment {
     next_preview_ms: u64,
     /// Previews and parts sent so far.
     revisions: u64,
+}
+
+impl Segment {
+    /// A microphone line the speakers explain: heard mostly while the call itself was speaking.
+    fn echo(&self) -> bool {
+        self.over_call * 2 > self.frames
+    }
+
+    fn short(&self) -> bool {
+        self.span.end_ms.saturating_sub(self.span.start_ms) < MIN_SIDE_MS
+    }
 }
 
 /// Decoder load the segmenter reads: previews go only to an idle decoder and yield to a final.
@@ -165,10 +193,7 @@ fn finish(
     // ponytail: without echo cancellation, a microphone sound that mostly coincides with the
     // call's speech is taken for the speakers leaking in and dropped, as are short blips. Talking
     // over the interviewer is lost with it. Real echo cancellation if that matters.
-    if you
-        && (ended.span.end_ms.saturating_sub(ended.span.start_ms) < MIN_SIDE_MS
-            || ended.over_call * 2 > ended.frames)
-    {
+    if you && (ended.short() || ended.echo()) {
         return Ok(());
     }
     // Keep 120 ms of the closing silence. With no speech since the last part, nothing is left
@@ -211,10 +236,23 @@ fn segment(
     report: &impl Fn(AudioEvent),
 ) -> Result<(), AudioError> {
     // The microphone lane reports only its finished lines: one meter, one speech state.
+    let all = report;
     let report = |event| {
         if !you {
-            report(event)
+            all(event)
         }
+    };
+    let mut echoes = 0;
+    let mut close = |ended: Segment, id: u64| {
+        if you && !ended.short() {
+            echoes = if ended.echo() { echoes + 1 } else { 0 };
+            if echoes == ECHO_NOTICE {
+                all(AudioEvent::Notice {
+                    message: "Your microphone keeps hearing the call, so those lines are dropped. Wear headphones to keep your side.".into(),
+                });
+            }
+        }
+        finish(&jobs, load, id, ended, clock, you)
     };
     let mut vad = Vad::new_with_rate_and_mode(SampleRate::Rate16kHz, VadMode::Quality);
     let mut preroll = VecDeque::with_capacity(PRE_ROLL);
@@ -224,6 +262,15 @@ fn segment(
     let mut peak = 0;
     let mut count = 0;
     for frame in frames {
+        if frame.end {
+            if let Some(ended) = active.take() {
+                close(ended, id)?;
+                id += 1;
+            }
+            preroll.clear();
+            consecutive_voice = 0;
+            continue;
+        }
         if let Some(dropped_ms) = frame.dropped_ms {
             report(AudioEvent::Discontinuity {
                 span: frame.span,
@@ -275,7 +322,7 @@ fn segment(
                 || (paused && current.frames >= SOFT_SEGMENT)
             {
                 let ended = active.take().expect("active segment");
-                finish(&jobs, load, id, ended, clock, you)?;
+                close(ended, id)?;
                 id += 1;
                 consecutive_voice = 0;
             } else if current.quiet_frames >= PART_PAUSE && !you && current.voiced >= MIN_PART {
@@ -362,7 +409,7 @@ fn segment(
     }
     // The producer closes at the first capture error. PCM already in the queue is usable.
     if let Some(ended) = active {
-        finish(&jobs, load, id, ended, clock, you)?;
+        close(ended, id)?;
     }
     if count % 5 != 0 {
         report(AudioEvent::Meter {
@@ -705,6 +752,81 @@ mod tests {
         );
         assert_eq!(join("One.", "two"), "One, two");
         assert!(seen.iter().any(|u| u.id == 2 && u.revision == 1));
+    }
+
+    #[test]
+    fn switching_the_microphone_off_ends_its_line_and_a_failure_switches_it_off() {
+        struct Probe;
+        impl SpeechRecognizer for Probe {
+            fn decode(&mut self, samples: &[i16], _: bool) -> Result<String, AudioError> {
+                Ok((samples.len() / SAMPLES).to_string())
+            }
+        }
+        let microphone = crate::Microphone::new(
+            Source {
+                kind: copilot_core::SourceKind::Microphone,
+                endpoint_id: None,
+            },
+            true,
+        );
+        let opened = AtomicUsize::new(0);
+        let mine = std::sync::Mutex::new(Vec::new());
+        let stopped = std::sync::Mutex::new(Vec::new());
+        let report = |event: AudioEvent| match event {
+            AudioEvent::Transcript { utterance, .. } if utterance.you => {
+                mine.lock().unwrap().push(utterance)
+            }
+            AudioEvent::MicrophoneStopped { message } => stopped.lock().unwrap().push(message),
+            _ => {}
+        };
+        let span = |n: u64| Span {
+            start_ms: n * FRAME_MS,
+            end_ms: (n + 1) * FRAME_MS,
+        };
+        run(
+            &mut Probe,
+            Instant::now(),
+            StreamOptions::default(),
+            &Stop::default(),
+            &report,
+            // A quiet call. It switches the microphone back on once, and ends after that failed.
+            |producer| {
+                let (mut n, mut again) = (0, false);
+                while opened.load(Ordering::Acquire) < 2 || microphone.is_on() {
+                    if !again && opened.load(Ordering::Acquire) == 1 && !microphone.is_on() {
+                        microphone.set(true);
+                        again = true;
+                    }
+                    producer.push([0; SAMPLES], span(n), None)?;
+                    n += 1;
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Ok(())
+            },
+            Some(Box::new(|producer, halt| {
+                crate::switched(&microphone, halt, producer, &report, |_, run| {
+                    if opened.fetch_add(1, Ordering::AcqRel) == 1 {
+                        return Err(AudioError::new("Microphone unplugged"));
+                    }
+                    // Unbroken speech: only switching the microphone off can end this line.
+                    let mut n = 0;
+                    while !run.requested() {
+                        producer.push(voiced(n), span(n), None)?;
+                        n += 1;
+                        if n == 40 {
+                            microphone.set(false);
+                        }
+                    }
+                    Ok(())
+                })
+            })),
+        )
+        .unwrap();
+        let mine = mine.into_inner().unwrap();
+        assert_eq!(mine.len(), 1, "the open line ended when the device closed");
+        assert_eq!(mine[0].stability, copilot_core::Stability::Final);
+        assert_eq!(stopped.into_inner().unwrap(), ["Microphone unplugged"]);
+        assert!(!microphone.is_on());
     }
 
     #[test]

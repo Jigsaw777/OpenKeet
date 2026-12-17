@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { acceptView, activity, emptyView, meterForView, unansweredSpeech } from "../src/protocol.ts";
+import { acceptView, activity, emptyView, meterForView, microphoneState, unansweredSpeech } from "../src/protocol.ts";
 import type { DesktopView, QuestionPhase } from "../src/protocol.ts";
 
 function update(serial: number, session: number, sequence: number): DesktopView {
@@ -12,6 +12,12 @@ test("the renderer rejects older updates, sequences, and sessions", () => {
   assert.equal(acceptView(active, update(9, 2, 7)), active);
   assert.equal(acceptView(active, update(11, 1, 9)), active);
   assert.equal(acceptView(active, update(11, 2, 7)), active);
+});
+
+test("a view from an older build has no microphone switch", () => {
+  const { microphone: _, shortcuts: __, ...older } = emptyView;
+  assert.equal(microphoneState(older), "unavailable");
+  assert.equal(microphoneState({ ...emptyView, microphone: "on" }), "on");
 });
 
 test("new sessions and view metadata updates are accepted", () => {
