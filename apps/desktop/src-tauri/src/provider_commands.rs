@@ -18,7 +18,7 @@ pub async fn provider_models(
     hub: State<'_, Arc<ProviderHub>>,
     kind: ProviderKind,
 ) -> Result<Vec<Model>, String> {
-    hub.models(kind).await
+    hub.catalog(kind).await
 }
 
 #[tauri::command]

@@ -90,6 +90,9 @@ pub struct AnswerOptions {
     screen_target: screen::Target,
 }
 
+/// What Capture screen asks when no detected question is waiting for an answer.
+const SNAPSHOT_ASK: &str = "Help with what is on my screen, for where the conversation is now.";
+
 /// A screen snapshot waiting to go with answer requests. Memory only: never saved or exported.
 struct ScreenShot {
     id: u64,
@@ -542,6 +545,16 @@ impl Desktop {
             return Err("Remove a snapshot first. OpenKeet keeps up to 4.".into());
         }
         Ok(self.screen_target)
+    }
+
+    /// Asks for an answer that uses the snapshots: the detected question still waiting for one,
+    /// otherwise what is on screen at this point of the conversation. Prepared packs cannot
+    /// read images, so this needs a provider.
+    pub fn answer_snapshot(&mut self) -> Result<(), String> {
+        if self.provider.is_none() || self.session.request_detected().is_ok() {
+            return Ok(());
+        }
+        self.ask(SNAPSHOT_ASK)
     }
 
     pub fn add_snapshot(&mut self, still: screen::Still) -> Result<(), String> {
@@ -1115,8 +1128,10 @@ mod tests {
             kind: crate::providers::ProviderKind::Ollama,
             model: "local".into(),
         });
-        desktop.ask("What is wrong here?").unwrap();
+        // Capture screen asks at once when no detected question is waiting.
+        desktop.answer_snapshot().unwrap();
         let generation = desktop.tick().1.expect("a provider request");
+        assert_eq!(generation.work.request.question, SNAPSHOT_ASK);
         assert_eq!(generation.work.request.snapshots, [1, 2, 3]);
         assert_eq!(generation.images.len(), 3);
         desktop.clear().unwrap();

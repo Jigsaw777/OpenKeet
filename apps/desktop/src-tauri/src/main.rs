@@ -95,9 +95,10 @@ fn set_microphone(app: AppHandle, state: State<'_, Shared>, enabled: bool) -> Re
     update(&app, &state, |desktop| desktop.set_microphone(enabled))
 }
 
-/// Takes one screen snapshot. OpenKeet's windows are kept out of it in either privacy state:
-/// with screen-share privacy off they are excluded for this capture only.
-async fn snapshot(app: AppHandle) -> Result<View, String> {
+/// Takes one screen snapshot and, with `send`, asks for an answer with it at once. OpenKeet's
+/// windows are kept out of it in either privacy state: with screen-share privacy off they are
+/// excluded for this capture only.
+async fn snapshot(app: AppHandle, send: bool) -> Result<View, String> {
     let state = Arc::clone(&app.state::<Shared>());
     let target = state
         .lock()
@@ -128,12 +129,19 @@ async fn snapshot(app: AppHandle) -> Result<View, String> {
     })
     .await
     .map_err(|_| "Screen capture stopped.")??;
-    update(&app, &state, |desktop| desktop.add_snapshot(still))
+    update(&app, &state, |desktop| {
+        desktop.add_snapshot(still)?;
+        if send {
+            // The snapshot stays attached even if no request can start now.
+            let _ = desktop.answer_snapshot();
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
-async fn capture_screen(app: AppHandle) -> Result<View, String> {
-    snapshot(app).await
+async fn capture_screen(app: AppHandle, send: Option<bool>) -> Result<View, String> {
+    snapshot(app, send.unwrap_or(true)).await
 }
 
 #[tauri::command]
@@ -373,7 +381,7 @@ fn main() {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
                             // Not allowed yet, or full: Focus shows why next to Capture screen.
-                            if snapshot(app.clone()).await.is_err() {
+                            if snapshot(app.clone(), true).await.is_err() {
                                 restore_last_surface(&app);
                             }
                         });

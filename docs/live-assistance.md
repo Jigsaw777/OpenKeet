@@ -15,9 +15,9 @@ Answers see the recent conversation, so they build on what you already said and 
 
 1. In Focus, select **Capture screen**, or press **Ctrl+Alt+S** during a session. The first time, read the notice and select **Allow screen snapshots**, then press it again.
 2. OpenKeet takes one picture of the window in front of it, such as your editor, never of its own windows. A chip with a small preview appears in Focus. **Remove** takes it away.
-3. Select **Get answer**, **Answer what they said** or type a question. Every request sends the snapshots until you remove them. Up to 4 are kept.
+3. With an answer provider connected, the snapshot goes for an answer right away: for the detected question still waiting for one, or else for what is on your screen at this point of the conversation. Later requests (**Get answer**, **Answer what they said**, a typed question) send it too until you remove it. Up to 4 are kept.
 
-To capture the whole screen instead, open **Settings**, then **Answers**, and change **Capture screen takes**. Snapshots need a model that reads images. If yours does not, the answer says so: choose a vision model in **Settings → Answers**, or remove the snapshots. **Ctrl+Alt+S** works only while a session is running or paused. If another app already owns it, OpenKeet uses **Ctrl+Alt+Shift+S**, shown on the button. The button always works.
+To capture the whole screen instead, open **Settings**, then **Answers**, and change **Capture screen takes**. Snapshots need a model that reads images. When you choose a model in **Settings → Answers**, the list marks each one **reads images** or **text only**. If you use a text-only model anyway, the answer says so: choose another model, or remove the snapshots. **Ctrl+Alt+S** works only while a session is running or paused. If another app already owns it, OpenKeet uses **Ctrl+Alt+Shift+S**, shown on the button. The button always works.
 
 Question detection can miss short follow-ups or misread a statement as a question. Check the transcript and the current question before relying on a suggestion. Select **Transcription only** for a session without AI answers.
 

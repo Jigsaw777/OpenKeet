@@ -64,7 +64,7 @@ export function ScreenControls({ view, command, notice, allow }: {
   const full = snapshots.length >= 4;
   return <div className="snapshots">
     <div className="snapshot-row">
-      <button disabled={full} title={full ? "Remove a snapshot to take another." : "One picture of the window in front, for your next answers."}
+      <button disabled={full} title={full ? "Remove a snapshot to take another." : "One picture of the window in front, sent for an answer right away."}
         onClick={() => view.screen_consent ? void command("capture_screen") : setAsking(true)}>
         Capture screen{view.shortcuts?.screen && <> <kbd>{view.shortcuts.screen}</kbd></>}</button>
       {snapshots.map((shot, index) => <span className="snapshot-chip" key={shot.id}>
