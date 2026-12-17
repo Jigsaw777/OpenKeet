@@ -60,7 +60,7 @@ export type DesktopView = {
   provider: ProviderSelection | null;
   shortcut_available: boolean;
   /** Live-session shortcuts registered right now. Absent from older builds. */
-  shortcuts?: { microphone?: boolean };
+  shortcuts?: { microphone?: string | null };
   /** The user's own microphone beside system audio. Absent from older builds. */
   microphone?: "off" | "on" | "unavailable";
   auto_answer: boolean;
@@ -93,7 +93,7 @@ export const emptyView: DesktopView = {
   retryable: false,
   provider: null,
   shortcut_available: false,
-  shortcuts: { microphone: false },
+  shortcuts: { microphone: null },
   microphone: "unavailable",
   auto_answer: false,
   pack: null,

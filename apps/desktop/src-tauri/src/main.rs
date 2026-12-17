@@ -31,8 +31,17 @@ use workspace::{CaptureConfig, Desktop, Shared, Shortcuts, View, emit, update};
 /// Switches the user's microphone. Registered only while a session is live.
 const MICROPHONE_KEY: Code = Code::KeyM;
 
-fn live_shortcut(key: Code) -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), key)
+/// Ctrl+Alt+key, then Ctrl+Alt+Shift+key for when another app already owns the first, each with
+/// the label the user types.
+fn live_shortcuts(key: Code, letter: char) -> [(Shortcut, String); 2] {
+    let both = Modifiers::CONTROL | Modifiers::ALT;
+    [
+        (Shortcut::new(Some(both), key), format!("Ctrl+Alt+{letter}")),
+        (
+            Shortcut::new(Some(both | Modifiers::SHIFT), key),
+            format!("Ctrl+Alt+Shift+{letter}"),
+        ),
+    ]
 }
 
 #[derive(Default)]
@@ -351,12 +360,22 @@ fn main() {
                     if live != registered {
                         registered = live;
                         let keys = handle.global_shortcut();
-                        let microphone = live_shortcut(MICROPHONE_KEY);
+                        // The first variant Windows grants, or none: the buttons always work.
+                        let register = |key, letter| {
+                            let mut variants = live_shortcuts(key, letter).into_iter();
+                            live.then(|| {
+                                variants.find(|(shortcut, _)| keys.register(*shortcut).is_ok())
+                            })
+                            .flatten()
+                            .map(|(_, label)| label)
+                        };
                         let shortcuts = Shortcuts {
-                            microphone: live && keys.register(microphone).is_ok(),
+                            microphone: register(MICROPHONE_KEY, 'M'),
                         };
                         if !live {
-                            let _ = keys.unregister(microphone);
+                            for (shortcut, _) in live_shortcuts(MICROPHONE_KEY, 'M') {
+                                let _ = keys.unregister(shortcut);
+                            }
                         }
                         let _ = update(&handle, &state, |desktop| {
                             desktop.set_shortcuts(shortcuts);
