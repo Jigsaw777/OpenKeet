@@ -59,6 +59,10 @@ export type DesktopView = {
   retryable: boolean;
   provider: ProviderSelection | null;
   shortcut_available: boolean;
+  /** Live-session shortcuts registered right now. Absent from older builds. */
+  shortcuts?: { microphone?: boolean };
+  /** The user's own microphone beside system audio. Absent from older builds. */
+  microphone?: "off" | "on" | "unavailable";
   auto_answer: boolean;
   /** The interview pack whose approved answers this session uses, if any. */
   pack: { id: string; name: string; revision: number; paraphrase: string | null } | null;
@@ -77,7 +81,7 @@ export type MeterUpdate = { update: number; session_id: number; peak: number; fr
 export type ProviderKind = "chatgpt" | "claude" | "ollama";
 export type ProviderSelection = { kind: ProviderKind; model: string };
 export type SpeechEngine = "whisper" | "parakeet";
-export type CaptureConfig = { source: Source; engine: SpeechEngine; model_path: string; vocabulary: string; auto_answer: boolean; short_followups: boolean; consent: boolean; microphone?: string | null };
+export type CaptureConfig = { source: Source; engine: SpeechEngine; model_path: string; vocabulary: string; auto_answer: boolean; short_followups: boolean; consent: boolean; microphone?: string | null; microphone_on?: boolean };
 
 export const emptyView: DesktopView = {
   update: -1,
@@ -89,6 +93,8 @@ export const emptyView: DesktopView = {
   retryable: false,
   provider: null,
   shortcut_available: false,
+  shortcuts: { microphone: false },
+  microphone: "unavailable",
   auto_answer: false,
   pack: null,
   anticipation: null,
@@ -145,6 +151,10 @@ export function answerOrigin(view: DesktopView): string | null {
 export function currentAnticipation(view: DesktopView): Anticipation | null {
   const a = view.anticipation, q = view.session.question;
   return a && q && view.pack && a.session_id === view.session.session_id && a.question_id === q.id && a.revision === q.revision && a.pack_revision === view.pack.revision ? a : null;
+}
+
+export function microphoneState(view: DesktopView): "off" | "on" | "unavailable" {
+  return view.microphone ?? "unavailable";
 }
 
 export function sourceLabel(kind: SourceKind): string {

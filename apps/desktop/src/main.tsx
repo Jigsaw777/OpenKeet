@@ -5,7 +5,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AudioSetup, StartCard, useAudioSetup } from "./audio-setup";
-import { AnswerPanel, CaptureControls, Empty, Icon, LiveStatus, Status, Transcript } from "./components";
+import { AnswerPanel, CaptureControls, Empty, Icon, LiveStatus, MicrophoneButton, Status, Transcript } from "./components";
 import { ProviderSetup } from "./provider-setup";
 import { SaveSession, SavedSessions } from "./saved-sessions";
 import { acceptView, answerOrigin, currentAnticipation, emptyView, providerLabel, sourceLabel, unansweredSpeech } from "./protocol";
@@ -131,7 +131,7 @@ function App() {
         source: { kind: selected.kind, endpoint_id: selected.id }, engine: prefs.engine,
         model_path: prefs.model.trim(), vocabulary: prefs.vocabulary.trim(),
         short_followups: prefs.shortFollowups, auto_answer: prefs.autoAnswer && Boolean(view.provider || view.pack),
-        consent: true, microphone: prefs.withMicrophone ? audio.microphone?.id ?? null : null,
+        consent: true, microphone: audio.microphone?.id ?? null, microphone_on: prefs.withMicrophone,
       } })) {
         setPrompt("");
         setPromptOpen(false);
@@ -199,7 +199,7 @@ function App() {
     {copied && <p className="toast" role="status">Answer copied</p>}</>;
 
   if (focusWindow) return <main className="focus-shell" style={{ backgroundColor: `rgba(var(--overlay-rgb), ${opacity / 100})` }}>
-    <header className="focus-top"><LiveStatus view={view} />
+    <header className="focus-top"><LiveStatus view={view} /><MicrophoneButton view={view} command={command} />
       <button onClick={() => void command("hide_workspace")}
         title={view.shortcut_available ? "Hide and pause listening. Ctrl+Alt+I brings it back." : "Hide and pause listening. Use the tray icon to bring it back."}>Hide</button></header>
     <div className="focus-route"><CaptureControls view={view} command={command} />
@@ -221,7 +221,7 @@ function App() {
         <div className="live-bar">
           <div className="live-heading">{running ? <h1 className="eyebrow">Live session</h1>
             : <h2 className="eyebrow">Last session</h2>}<LiveStatus view={view} /></div>
-          <div className="live-controls"><CaptureControls view={view} command={command} />
+          <div className="live-controls"><CaptureControls view={view} command={command} /><MicrophoneButton view={view} command={command} />
             <button disabled={!desktop} onClick={() => void command("open_focus")}><Icon name="focus" /> Overlay</button></div>
         </div>
         <div className="session-meta"><span>{sourceLabel(session.source.kind)}</span><span className="provider-account">{engine}</span>

@@ -7,7 +7,7 @@ use std::{
 };
 
 use copilot_audio::{
-    AudioError, AudioEvent, Engine, SpeechRecognizer, Stop, StreamOptions, elapsed_ms,
+    AudioError, AudioEvent, Engine, Microphone, SpeechRecognizer, Stop, StreamOptions, elapsed_ms,
 };
 use copilot_core::{
     AnswerFailure, AnswerKey, CaptureState, MAX_QUESTION_BYTES, Policy, Session, Snapshot, Source,
@@ -52,6 +52,9 @@ pub struct CaptureConfig {
     /// A microphone endpoint to transcribe beside system audio, as the user's own side.
     #[serde(default)]
     microphone: Option<String>,
+    /// Whether that microphone starts on. It can be switched during the session.
+    #[serde(default)]
+    microphone_on: bool,
 }
 
 struct AudioRun {
@@ -59,6 +62,23 @@ struct AudioRun {
     started: Instant,
     stopping: Option<CaptureState>,
     failed: bool,
+    microphone: Option<Arc<Microphone>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum MicrophoneState {
+    Off,
+    On,
+    /// The session does not listen to system audio, so there is no "your side" to add.
+    Unavailable,
+}
+
+/// Global shortcuts registered right now. They exist only while a session is live, so they do
+/// not take these keys from other apps the rest of the time.
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct Shortcuts {
+    pub microphone: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -89,6 +109,7 @@ struct Job {
     session: u64,
     first_id: u64,
     stop: Stop,
+    microphone: Option<Arc<Microphone>>,
 }
 
 pub struct Generation {
@@ -128,6 +149,8 @@ pub struct View {
     retryable: bool,
     provider: Option<Selection>,
     shortcut_available: bool,
+    shortcuts: Shortcuts,
+    microphone: MicrophoneState,
     auto_answer: bool,
     pack: Option<PackRef>,
     anticipation: Option<Anticipation>,
@@ -148,6 +171,9 @@ pub struct Desktop {
     audio_metrics: AudioMetrics,
     provider: Option<Selection>,
     shortcut_available: bool,
+    shortcuts: Shortcuts,
+    /// The user's microphone switch. It outlasts pause and resume within a session.
+    microphone_on: bool,
     prepared: Option<Arc<Resolver>>,
     anticipation: Option<Anticipation>,
     prepared_answers: Vec<PreparedAnswer>,
@@ -176,6 +202,8 @@ impl Desktop {
             audio_metrics: AudioMetrics::default(),
             provider: None,
             shortcut_available: false,
+            shortcuts: Shortcuts::default(),
+            microphone_on: false,
             prepared: None,
             anticipation: None,
             prepared_answers: Vec::new(),
@@ -205,6 +233,12 @@ impl Desktop {
                 && self.session.capture_state() == CaptureState::Recovery,
             provider: self.provider.clone(),
             shortcut_available: self.shortcut_available,
+            shortcuts: self.shortcuts,
+            microphone: match self.config.as_ref().and_then(|c| c.microphone.as_ref()) {
+                None => MicrophoneState::Unavailable,
+                Some(_) if self.microphone_on => MicrophoneState::On,
+                Some(_) => MicrophoneState::Off,
+            },
             auto_answer: self.session.auto_answer(),
             pack: self.prepared.as_ref().map(|r| PackRef {
                 id: r.pack_id.clone(),
@@ -354,6 +388,7 @@ impl Desktop {
                 ..provider_policy()
             };
             self.reset(Mode::Audio, config.source.clone(), policy)?;
+            self.microphone_on = config.microphone_on && config.microphone.is_some();
             self.config = Some(config);
         } else if self.audio.is_some()
             || !matches!(
@@ -367,12 +402,20 @@ impl Desktop {
         }
         let config = self.config.clone().ok_or("Choose an audio source first.")?;
         let stop = Stop::default();
+        let microphone = config.microphone.as_ref().map(|id| {
+            let source = Source {
+                kind: SourceKind::Microphone,
+                endpoint_id: Some(id.clone()),
+            };
+            Arc::new(Microphone::new(source, self.microphone_on))
+        });
         self.audio_metrics = AudioMetrics::default();
         self.audio = Some(AudioRun {
             stop: stop.clone(),
             started: Instant::now(),
             stopping: None,
             failed: false,
+            microphone: microphone.clone(),
         });
         Ok(Job {
             config,
@@ -381,7 +424,34 @@ impl Desktop {
             clock: self.clock,
             session: self.serial,
             first_id: self.next_utterance,
+            microphone,
         })
+    }
+
+    /// Switches the user's microphone without touching the call capture. Paused, the choice
+    /// applies on resume.
+    pub fn set_microphone(&mut self, on: bool) -> Result<(), String> {
+        if self.config.as_ref().is_none_or(|c| c.microphone.is_none()) {
+            return Err("Your microphone can be added only while listening to system audio.".into());
+        }
+        self.microphone_on = on;
+        if let Some(microphone) = self.audio.as_ref().and_then(|a| a.microphone.as_ref()) {
+            microphone.set(on);
+        }
+        Ok(())
+    }
+
+    pub fn toggle_microphone(&mut self) -> Result<(), String> {
+        self.set_microphone(!self.microphone_on)
+    }
+
+    /// A session is running, paused or waiting for a retry: the live shortcuts apply.
+    pub fn live(&self) -> bool {
+        matches!(self.mode, Mode::Audio) && self.config.is_some()
+    }
+
+    pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
+        self.shortcuts = shortcuts;
     }
 
     pub fn stop(&mut self, pause: bool) -> Result<(), String> {
@@ -615,6 +685,7 @@ impl Desktop {
                 Ok(())
             }
             AudioEvent::MicrophoneStopped { message } => {
+                self.microphone_on = false;
                 self.session.note_audio_gap(
                     Span::at(now),
                     0,
@@ -817,10 +888,7 @@ pub fn start_audio(
             copilot_audio::capture(
                 recognizer.as_mut(),
                 job.config.source,
-                job.config.microphone.map(|id| Source {
-                    kind: SourceKind::Microphone,
-                    endpoint_id: Some(id),
-                }),
+                job.microphone.as_deref(),
                 job.clock,
                 StreamOptions {
                     first_id: job.first_id,
@@ -874,8 +942,34 @@ mod tests {
                 short_followups: false,
                 consent: true,
                 microphone: None,
+                microphone_on: false,
             }))
             .unwrap()
+    }
+
+    #[test]
+    fn microphone_switch_outlasts_pause_and_turns_off_when_the_device_fails() {
+        let shared = Desktop::shared();
+        let mut desktop = shared.lock().unwrap();
+        let mut config = begin(&mut desktop).config;
+        assert_eq!(desktop.view().microphone, MicrophoneState::Unavailable);
+        assert!(desktop.set_microphone(true).is_err());
+        desktop.stop(false).unwrap();
+        desktop.finish_audio(Ok(()), None);
+        config.microphone = Some("test-microphone".into());
+        let job = desktop.begin_audio(Some(config)).unwrap();
+        assert!(!job.microphone.as_ref().unwrap().is_on());
+        desktop.set_microphone(true).unwrap();
+        assert!(job.microphone.as_ref().unwrap().is_on(), "switched without a restart");
+        desktop.stop(true).unwrap();
+        desktop.finish_audio(Ok(()), None);
+        let resumed = desktop.begin_audio(None).unwrap();
+        assert!(resumed.microphone.as_ref().unwrap().is_on());
+        assert_eq!(desktop.view().microphone, MicrophoneState::On);
+        desktop.audio_event(AudioEvent::MicrophoneStopped {
+            message: "Unplugged.".into(),
+        });
+        assert_eq!(desktop.view().microphone, MicrophoneState::Off);
     }
 
     #[test]

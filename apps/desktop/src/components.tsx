@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useMeter } from "./audio-meter";
 import { Mark } from "./brand";
 import type { Anticipation, DesktopView, Question, Session } from "./protocol";
-import { activity, sourceLabel } from "./protocol";
+import { activity, microphoneState, sourceLabel } from "./protocol";
 
 export type Command = (name: string, args?: Record<string, unknown>) => Promise<boolean>;
 
@@ -31,6 +31,16 @@ export function CaptureControls({ view, command }: { view: DesktopView; command:
     {(capture === "capturing" || capture === "paused" || view.loading || view.stopping) &&
       <button className="stop" disabled={view.stopping} onClick={() => void command("stop_capture")}>Stop</button>}
   </div>;
+}
+
+/** Switches the user's own microphone mid-session. The label says the state, not colour alone. */
+export function MicrophoneButton({ view, command }: { view: DesktopView; command: Command }) {
+  const state = microphoneState(view);
+  if (state === "unavailable") return null;
+  const on = state === "on";
+  return <button className="mic-toggle" aria-pressed={on} disabled={view.stopping}
+    title={view.shortcuts?.microphone ? "Your microphone. Ctrl+Alt+M switches it." : "Your microphone"}
+    onClick={() => void command("set_microphone", { enabled: !on })}>{on ? "Mic on" : "Mic off"}</button>;
 }
 
 export function Status({ view }: { view: DesktopView }) {

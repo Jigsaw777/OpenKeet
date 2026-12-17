@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use copilot_audio::{Engine, SpeechRecognizer, Stop, StreamOptions, elapsed_ms};
+use copilot_audio::{Engine, Microphone, SpeechRecognizer, Stop, StreamOptions, elapsed_ms};
 use copilot_core::{Source, SourceKind};
 use serde_json::json;
 
@@ -80,14 +80,20 @@ fn capture(path: &str, route: &str, endpoint: &str, seconds: &str, mic: bool) ->
     };
     let mut model = model(path, "", false)?;
     let stop = Stop::default();
+    // `--mic` also transcribes the default microphone; its lines carry "you".
+    let microphone = mic.then(|| {
+        Microphone::new(
+            Source {
+                kind: SourceKind::Microphone,
+                endpoint_id: None,
+            },
+            true,
+        )
+    });
     copilot_audio::capture(
         model.as_mut(),
         source,
-        // `--mic` also transcribes the default microphone; its lines carry "you".
-        mic.then_some(Source {
-            kind: SourceKind::Microphone,
-            endpoint_id: None,
-        }),
+        microphone.as_ref(),
         Instant::now(),
         StreamOptions::default(),
         &stop,

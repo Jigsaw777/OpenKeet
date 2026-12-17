@@ -195,14 +195,103 @@ pub trait SpeechRecognizer {
 }
 
 #[derive(Clone, Default)]
-pub struct Stop(Arc<AtomicBool>);
+pub struct Stop {
+    flag: Arc<AtomicBool>,
+    /// The stop this one was made from. Requesting that one stops this one too.
+    parent: Option<Arc<AtomicBool>>,
+}
 
 impl Stop {
     pub fn request(&self) {
-        self.0.store(true, Ordering::Release);
+        self.flag.store(true, Ordering::Release);
     }
     pub fn requested(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.flag.load(Ordering::Acquire)
+            || self
+                .parent
+                .as_ref()
+                .is_some_and(|parent| parent.load(Ordering::Acquire))
+    }
+    /// A stop of its own that this one also ends. One level deep: it follows only this stop.
+    pub fn child(&self) -> Self {
+        Self {
+            flag: Arc::default(),
+            parent: Some(Arc::clone(&self.flag)),
+        }
+    }
+}
+
+/// The user's own microphone beside the session's main source, switched on and off while the
+/// capture runs. Off closes the device, so the Windows microphone indicator tells the truth.
+pub struct Microphone {
+    source: Source,
+    on: AtomicBool,
+    /// Stops the open device when the microphone is switched off.
+    run: std::sync::Mutex<Stop>,
+}
+
+impl Microphone {
+    pub fn new(source: Source, on: bool) -> Self {
+        Self {
+            source,
+            on: AtomicBool::new(on),
+            run: std::sync::Mutex::default(),
+        }
+    }
+
+    pub fn set(&self, on: bool) {
+        self.on.store(on, Ordering::Release);
+        if !on {
+            self.run.lock().expect("microphone lock").request();
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on.load(Ordering::Acquire)
+    }
+
+    /// A stop for the next opening, or none if the microphone was switched off meanwhile.
+    fn arm(&self, halt: &Stop) -> Option<Stop> {
+        let mut run = self.run.lock().expect("microphone lock");
+        self.is_on().then(|| {
+            *run = halt.child();
+            run.clone()
+        })
+    }
+}
+
+/// Feeds the microphone lane: opens the device while the microphone is on, closes it when it is
+/// switched off, until `halt`. Each closing ends the line it was hearing. A failure switches the
+/// microphone off and says so; switching it on again tries once more.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn switched(
+    microphone: &Microphone,
+    halt: &Stop,
+    producer: &pipeline::Producer,
+    report: &impl Fn(AudioEvent),
+    mut open: impl FnMut(&Source, &Stop) -> Result<(), AudioError>,
+) -> Result<(), AudioError> {
+    loop {
+        while !microphone.is_on() {
+            if halt.requested() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if halt.requested() {
+            return Ok(());
+        }
+        let Some(run) = microphone.arm(halt) else {
+            continue;
+        };
+        let result = open(&microphone.source, &run);
+        producer.end()?;
+        if let Err(error) = result {
+            microphone.set(false);
+            report(AudioEvent::MicrophoneStopped {
+                message: error.message,
+            });
+        }
     }
 }
 
@@ -224,11 +313,11 @@ pub fn endpoints() -> Result<Vec<Endpoint>, AudioError> {
 }
 
 /// Captures `source` until `stop`. With `microphone`, the user's own voice is transcribed beside
-/// it: those lines carry `you` and a microphone failure never ends the capture.
+/// it while it is on: those lines carry `you` and a microphone failure never ends the capture.
 pub fn capture(
     model: &mut dyn SpeechRecognizer,
     source: Source,
-    microphone: Option<Source>,
+    microphone: Option<&Microphone>,
     clock: Instant,
     options: StreamOptions,
     stop: &Stop,
@@ -237,6 +326,7 @@ pub fn capture(
     #[cfg(windows)]
     {
         let report = &report;
+        let call = &source.clone();
         let connected = &AtomicBool::new(false);
         let main = &|event: AudioEvent| {
             if matches!(event, AudioEvent::Ready { .. }) {
@@ -252,12 +342,15 @@ pub fn capture(
             report,
             |producer| {
                 reconnecting(source, stop, connected, |source, lost_ms| {
-                    windows::capture(source.clone(), clock, stop, producer, main, lost_ms)
+                    windows::capture(source.clone(), clock, stop, producer, main, lost_ms, None)
                 })
             },
             microphone.map(|microphone| -> pipeline::SideFeed<'_> {
                 Box::new(move |producer, halt| {
-                    windows::capture(microphone, clock, halt, producer, &|_| {}, None)
+                    switched(microphone, halt, producer, report, |source, run| {
+                        let quiet = &|_: AudioEvent| {};
+                        windows::capture(source.clone(), clock, run, producer, quiet, None, Some(call))
+                    })
                 })
             }),
         )
