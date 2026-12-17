@@ -8,8 +8,10 @@ import { activity, microphoneState, sourceLabel } from "./protocol";
 
 export type Command = (name: string, args?: Record<string, unknown>) => Promise<boolean>;
 
-export function Icon({ name }: { name: "home" | "wave" | "settings" | "focus" | "arrow" | "sun" | "lock" | "clock" | "plug" }) {
+export function Icon({ name }: { name: "home" | "wave" | "settings" | "focus" | "arrow" | "sun" | "lock" | "clock" | "plug" | "mic" | "mic-off" }) {
   const paths = {
+    mic: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21",
+    "mic-off": "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16",
     home: "M3 11l9-7 9 7v8a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
     wave: "M3 12h4l2-6 4 12 2-8 2 2h4",
     settings: "M5 6h14M5 12h14M5 18h14M8 4v4m8 2v4m-5 2v4",
@@ -40,8 +42,8 @@ export function MicrophoneButton({ view, command }: { view: DesktopView; command
   if (state === "unavailable") return null;
   const on = state === "on";
   return <button className="mic-toggle" aria-pressed={on} disabled={view.stopping}
-    title={view.shortcuts?.microphone ? "Your microphone. Ctrl+Alt+M switches it." : "Your microphone"}
-    onClick={() => void command("set_microphone", { enabled: !on })}>{on ? "Mic on" : "Mic off"}</button>;
+    title={view.shortcuts?.microphone ? `Your microphone. ${view.shortcuts.microphone} switches it.` : "Your microphone"}
+    onClick={() => void command("set_microphone", { enabled: !on })}><Icon name={on ? "mic" : "mic-off"} />{on ? "Mic on" : "Mic off"}</button>;
 }
 
 /** Capture screen, the snapshots waiting to go with answer requests, and the notice first. */
@@ -62,9 +64,9 @@ export function ScreenControls({ view, command, notice, allow }: {
   const full = snapshots.length >= 4;
   return <div className="snapshots">
     <div className="snapshot-row">
-      <button disabled={full} title={full ? "Remove a snapshot to take another." : "One picture of the window in front, for your next answers."}
+      <button disabled={full} title={full ? "Remove a snapshot to take another." : "One picture of the window in front, sent for an answer right away."}
         onClick={() => view.screen_consent ? void command("capture_screen") : setAsking(true)}>
-        Capture screen{view.shortcuts?.screen && <> <kbd>Ctrl+Alt+S</kbd></>}</button>
+        Capture screen{view.shortcuts?.screen && <> <kbd>{view.shortcuts.screen}</kbd></>}</button>
       {snapshots.map((shot, index) => <span className="snapshot-chip" key={shot.id}>
         {thumbnails[shot.id] ? <img src={thumbnails[shot.id]} alt={`Snapshot ${index + 1}, ${shot.width} by ${shot.height}`} /> : <span>Snapshot {index + 1}</span>}
         <button className="text-button" aria-label={`Remove snapshot ${index + 1}`} onClick={() => void command("remove_snapshot", { id: shot.id })}>Remove</button>
@@ -98,8 +100,8 @@ export function CodingControls({ view, command }: { view: DesktopView; command: 
         <button disabled={reading} onClick={() => coding.problem ? setChoosing(!choosing) : void read(false)}>{reading ? "Reading problem…" : "Read problem"}</button>
         {choosing && <><button onClick={() => void read(true)}>Add to problem</button><button onClick={() => void read(false)}>Replace problem</button></>}
         {codingActions.map(([action, label]) => <button key={action} onClick={async () => {
-          // Check my code looks at what is on screen now.
-          if (action !== "check" || await command("capture_screen")) void command("coding_action", { action });
+          // Check my code looks at what is on screen now; the capture itself asks nothing.
+          if (action !== "check" || await command("capture_screen", { send: false })) void command("coding_action", { action });
         }}>{label}</button>)}
       </>}
     </div>

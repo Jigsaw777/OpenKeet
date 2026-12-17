@@ -34,8 +34,17 @@ const MICROPHONE_KEY: Code = Code::KeyM;
 /// Takes a screen snapshot for the next answer requests.
 const SCREEN_KEY: Code = Code::KeyS;
 
-fn live_shortcut(key: Code) -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), key)
+/// Ctrl+Alt+key, then Ctrl+Alt+Shift+key for when another app already owns the first, each with
+/// the label the user types.
+fn live_shortcuts(key: Code, letter: char) -> [(Shortcut, String); 2] {
+    let both = Modifiers::CONTROL | Modifiers::ALT;
+    [
+        (Shortcut::new(Some(both), key), format!("Ctrl+Alt+{letter}")),
+        (
+            Shortcut::new(Some(both | Modifiers::SHIFT), key),
+            format!("Ctrl+Alt+Shift+{letter}"),
+        ),
+    ]
 }
 
 #[derive(Default)]
@@ -86,15 +95,22 @@ fn set_microphone(app: AppHandle, state: State<'_, Shared>, enabled: bool) -> Re
     update(&app, &state, |desktop| desktop.set_microphone(enabled))
 }
 
-/// Takes one snapshot for the next answer requests.
-async fn snapshot(app: AppHandle) -> Result<View, String> {
+/// Takes one screen snapshot and, with `send`, asks for an answer with it at once.
+async fn snapshot(app: AppHandle, send: bool) -> Result<View, String> {
     let state = Arc::clone(&app.state::<Shared>());
     let target = state
         .lock()
         .expect("desktop session lock")
         .screen_target()?;
     let still = grab(&app, target).await?;
-    update(&app, &state, |desktop| desktop.add_snapshot(still))
+    update(&app, &state, |desktop| {
+        desktop.add_snapshot(still)?;
+        if send {
+            // The snapshot stays attached even if no request can start now.
+            let _ = desktop.answer_snapshot();
+        }
+        Ok(())
+    })
 }
 
 /// Copies the screen. OpenKeet's windows are kept out of it in either privacy state: with
@@ -177,8 +193,8 @@ fn coding_action(
 }
 
 #[tauri::command]
-async fn capture_screen(app: AppHandle) -> Result<View, String> {
-    snapshot(app).await
+async fn capture_screen(app: AppHandle, send: Option<bool>) -> Result<View, String> {
+    snapshot(app, send.unwrap_or(true)).await
 }
 
 #[tauri::command]
@@ -418,7 +434,7 @@ fn main() {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
                             // Not allowed yet, or full: Focus shows why next to Capture screen.
-                            if snapshot(app.clone()).await.is_err() {
+                            if snapshot(app.clone(), true).await.is_err() {
                                 restore_last_surface(&app);
                             }
                         });
@@ -486,14 +502,24 @@ fn main() {
                     if live != registered {
                         registered = live;
                         let keys = handle.global_shortcut();
-                        let register = |key| live && keys.register(live_shortcut(key)).is_ok();
+                        // The first variant Windows grants, or none: the buttons always work.
+                        let register = |key, letter| {
+                            let mut variants = live_shortcuts(key, letter).into_iter();
+                            live.then(|| {
+                                variants.find(|(shortcut, _)| keys.register(*shortcut).is_ok())
+                            })
+                            .flatten()
+                            .map(|(_, label)| label)
+                        };
                         let shortcuts = Shortcuts {
-                            microphone: register(MICROPHONE_KEY),
-                            screen: register(SCREEN_KEY),
+                            microphone: register(MICROPHONE_KEY, 'M'),
+                            screen: register(SCREEN_KEY, 'S'),
                         };
                         if !live {
-                            for key in [MICROPHONE_KEY, SCREEN_KEY] {
-                                let _ = keys.unregister(live_shortcut(key));
+                            for (key, letter) in [(MICROPHONE_KEY, 'M'), (SCREEN_KEY, 'S')] {
+                                for (shortcut, _) in live_shortcuts(key, letter) {
+                                    let _ = keys.unregister(shortcut);
+                                }
                             }
                         }
                         let _ = update(&handle, &state, |desktop| {

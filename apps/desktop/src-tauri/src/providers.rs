@@ -195,6 +195,8 @@ pub struct Connections {
 pub struct Model {
     pub id: String,
     name: String,
+    /// Reads images, so screen snapshots work. None when the provider does not say.
+    vision: Option<bool>,
 }
 
 pub struct ProviderHub {
@@ -515,6 +517,22 @@ impl ProviderHub {
             .await
     }
 
+    /// The models to choose from, each marked with whether it reads images.
+    pub async fn catalog(&self, kind: ProviderKind) -> Result<Vec<Model>, String> {
+        let mut models = self.models(kind).await?;
+        if kind == ProviderKind::Ollama {
+            // ponytail: one /api/show per installed model, all at once; fine for a handful.
+            let seen = futures_util::future::join_all(
+                models.iter().map(|model| self.sees_images(&model.id)),
+            )
+            .await;
+            for (model, vision) in models.iter_mut().zip(seen) {
+                model.vision = Some(vision);
+            }
+        }
+        Ok(models)
+    }
+
     /// Whether a local Ollama model lists the vision capability.
     async fn sees_images(&self, model: &str) -> bool {
         let response = self
@@ -714,9 +732,19 @@ fn model_catalog(kind: ProviderKind, response: &Value) -> Vec<Model> {
                 .as_str()
                 .filter(|name| name.len() <= 240)
                 .unwrap_or(id);
+            let vision = match kind {
+                // Codex omits the list for models that take text and images.
+                ProviderKind::Chatgpt => Some(entry["input_modalities"].as_array().is_none_or(
+                    |modalities| modalities.iter().any(|modality| modality == "image"),
+                )),
+                ProviderKind::Claude => entry["capabilities"]["image_input"]["supported"].as_bool(),
+                // Ollama says so per model: see `catalog`.
+                ProviderKind::Ollama => None,
+            };
             Some(Model {
                 id: id.to_owned(),
                 name: name.to_owned(),
+                vision,
             })
         })
         .take(160)
@@ -1153,6 +1181,30 @@ mod tests {
         assert_eq!(sent[0]["content"], json!(ask));
         assert!(vision(&json!({"capabilities": ["completion", "vision"]})));
         assert!(!vision(&json!({"capabilities": ["completion"]})));
+    }
+
+    #[test]
+    fn catalogs_say_which_models_read_images() {
+        let chatgpt = json!({"models": [
+            {"slug": "both", "display_name": "Both", "visibility": "list", "input_modalities": ["text", "image"]},
+            {"slug": "text", "display_name": "Text", "visibility": "list", "input_modalities": ["text"]},
+            {"slug": "unsaid", "display_name": "Unsaid", "visibility": "list"},
+        ]});
+        let seen: Vec<_> = model_catalog(ProviderKind::Chatgpt, &chatgpt)
+            .into_iter()
+            .map(|model| model.vision)
+            .collect();
+        assert_eq!(seen, [Some(true), Some(false), Some(true)]);
+        let claude = json!({"data": [
+            {"id": "sees", "capabilities": {"image_input": {"supported": true}}},
+            {"id": "blind", "capabilities": {"image_input": {"supported": false}}},
+            {"id": "older"},
+        ]});
+        let seen: Vec<_> = model_catalog(ProviderKind::Claude, &claude)
+            .into_iter()
+            .map(|model| model.vision)
+            .collect();
+        assert_eq!(seen, [Some(true), Some(false), None]);
     }
 
     #[test]

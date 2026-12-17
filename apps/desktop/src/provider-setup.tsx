@@ -10,7 +10,8 @@ type Connections = {
   claude_key_saved: boolean;
   error: string | null;
 };
-type Model = { id: string; name: string };
+/** `vision`: reads images, so screen snapshots work. Absent or null when the provider does not say. */
+type Model = { id: string; name: string; vision?: boolean | null };
 type Route = ProviderKind | "off";
 
 const names = { chatgpt: "ChatGPT / Codex", claude: "Claude", ollama: "Ollama" };
@@ -52,7 +53,7 @@ export function useAnswerOptions(enabled: boolean) {
 export function screenNotice(kind: ProviderKind | undefined) {
   const where = kind === "ollama" ? "With Ollama the picture stays on this PC."
     : kind ? `With ${names[kind]} the picture goes to ${names[kind]}.` : "It goes to the answer provider you connect.";
-  return `Capture screen takes one picture of the window in front of OpenKeet, or the whole screen, when you press it. OpenKeet's own windows are never in it. It stays in memory, goes with your answer requests until you remove it, and is never saved. ${where} Your screen may show other people's content: capture only what you have permission to share.`;
+  return `Capture screen takes one picture of the window in front of OpenKeet, or the whole screen, when you press it, and asks for an answer with it right away. OpenKeet's own windows are never in it. It stays in memory, goes with your answer requests until you remove it, and is never saved. ${where} Your screen may show other people's content: capture only what you have permission to share.`;
 }
 
 export function ProviderSetup({ view, enabled, visible, command, done, answerOptions }: {
@@ -74,6 +75,7 @@ export function ProviderSetup({ view, enabled, visible, command, done, answerOpt
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const active = view.provider?.kind === kind && view.provider.model === model;
+  const chosen = models.find(item => item.id === model);
   const connected = kind === "chatgpt" ? Boolean(connections?.chatgpt_account) :
     kind === "claude" ? Boolean(connections?.claude_key_saved) : kind === "ollama";
   const disabled = !enabled || !connections || pending !== null || Boolean(connections.error);
@@ -208,10 +210,12 @@ export function ProviderSetup({ view, enabled, visible, command, done, answerOpt
       <div className="field-row">
         <select id="answer-model" value={model} disabled={disabled || !models.length} onChange={event => setModel(event.target.value)}>
           {!models.some(item => item.id === model) && <option value={model}>{model || "Load available models"}</option>}
-          {models.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {models.map(item => <option key={item.id} value={item.id}>{item.name}{item.vision === true ? " · reads images" : item.vision === false ? " · text only" : ""}</option>)}
         </select>
         <button disabled={disabled} onClick={() => void perform("models", () => loadModels(kind))}>Refresh models</button>
       </div>
+      {chosen?.vision === true && <p className="subtle" role="status">This model reads images, so Capture screen, Read problem and Check my code work with it.</p>}
+      {chosen?.vision === false && <p className="notice" role="status">This model is text only. Capture screen, Read problem and Check my code need a model that reads images.</p>}
       {kind !== "ollama" && models.length > 0 && !active && <p className="subtle">
         Pressing Use {names[kind]} sends detected questions and recent transcript to {names[kind]} to write answers.</p>}
     </>}

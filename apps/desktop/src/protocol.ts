@@ -60,7 +60,7 @@ export type DesktopView = {
   provider: ProviderSelection | null;
   shortcut_available: boolean;
   /** Live-session shortcuts registered right now. Absent from older builds. */
-  shortcuts?: { microphone?: boolean; screen?: boolean };
+  shortcuts?: { microphone?: string | null; screen?: string | null };
   /** Screen snapshots waiting to go with answer requests: metadata only. Absent from older builds. */
   snapshots?: SnapshotInfo[];
   /** The user accepted the screen snapshot notice. */
@@ -100,7 +100,7 @@ export const emptyView: DesktopView = {
   retryable: false,
   provider: null,
   shortcut_available: false,
-  shortcuts: { microphone: false, screen: false },
+  shortcuts: { microphone: null, screen: null },
   microphone: "unavailable",
   snapshots: [],
   screen_consent: false,

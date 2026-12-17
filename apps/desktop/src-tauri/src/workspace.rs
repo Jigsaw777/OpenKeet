@@ -114,6 +114,9 @@ struct CodingView {
     problem: Option<String>,
 }
 
+/// What Capture screen asks when no detected question is waiting for an answer.
+const SNAPSHOT_ASK: &str = "Help with what is on my screen, for where the conversation is now.";
+
 /// A screen snapshot waiting to go with answer requests. Memory only: never saved or exported.
 struct ScreenShot {
     id: u64,
@@ -140,10 +143,11 @@ fn yes() -> bool {
 
 /// Global shortcuts registered right now. They exist only while a session is live, so they do
 /// not take these keys from other apps the rest of the time.
-#[derive(Clone, Copy, Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct Shortcuts {
-    pub microphone: bool,
-    pub screen: bool,
+    /// The key to press, such as "Ctrl+Alt+M", or none when Windows gave none.
+    pub microphone: Option<String>,
+    pub screen: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -324,7 +328,7 @@ impl Desktop {
                 && self.session.capture_state() == CaptureState::Recovery,
             provider: self.provider.clone(),
             shortcut_available: self.shortcut_available,
-            shortcuts: self.shortcuts,
+            shortcuts: self.shortcuts.clone(),
             microphone: match self.config.as_ref().and_then(|c| c.microphone.as_ref()) {
                 None => MicrophoneState::Unavailable,
                 Some(_) if self.microphone_on => MicrophoneState::On,
@@ -621,6 +625,16 @@ impl Desktop {
     /// The user's own edit of the pinned problem. Empty clears it.
     pub fn set_problem(&mut self, text: &str) {
         self.problem = Some(bounded(text.trim())).filter(|text| !text.is_empty());
+    }
+
+    /// Asks for an answer that uses the snapshots: the detected question still waiting for one,
+    /// otherwise what is on screen at this point of the conversation. Prepared packs cannot
+    /// read images, so this needs a provider.
+    pub fn answer_snapshot(&mut self) -> Result<(), String> {
+        if self.provider.is_none() || self.session.request_detected().is_ok() {
+            return Ok(());
+        }
+        self.ask(SNAPSHOT_ASK)
     }
 
     pub fn add_snapshot(&mut self, still: screen::Still) -> Result<(), String> {
@@ -1202,8 +1216,10 @@ mod tests {
             kind: crate::providers::ProviderKind::Ollama,
             model: "local".into(),
         });
-        desktop.ask("What is wrong here?").unwrap();
+        // Capture screen asks at once when no detected question is waiting.
+        desktop.answer_snapshot().unwrap();
         let generation = desktop.tick().1.expect("a provider request");
+        assert_eq!(generation.work.request.question, SNAPSHOT_ASK);
         assert_eq!(generation.work.request.snapshots, [1, 2, 3]);
         assert_eq!(generation.images.len(), 3);
         desktop.clear().unwrap();
