@@ -18,15 +18,17 @@ const names = { chatgpt: "ChatGPT / Codex", claude: "Claude", ollama: "Ollama" }
 
 const optionsKey = "copilot-answer-options";
 /** How answer requests are put together. Kept here and sent to the desktop when they change. */
-export type AnswerOptions = { dialogue: boolean; screen_consent: boolean; screen_target: "window" | "screen" };
+export type AnswerOptions = { dialogue: boolean; screen_consent: boolean; screen_target: "window" | "screen"; language: string; depth: "hint" | "approach" | "full" };
 
 function storedOptions(): AnswerOptions {
   try {
     const saved = JSON.parse(localStorage.getItem(optionsKey) || "{}");
     return { dialogue: saved.dialogue !== false, screen_consent: saved.screen_consent === true,
-      screen_target: saved.screen_target === "screen" ? "screen" : "window" };
+      screen_target: saved.screen_target === "screen" ? "screen" : "window",
+      language: typeof saved.language === "string" ? saved.language.slice(0, 60) : "",
+      depth: saved.depth === "hint" || saved.depth === "full" ? saved.depth : "approach" };
   } catch {
-    return { dialogue: true, screen_consent: false, screen_target: "window" };
+    return { dialogue: true, screen_consent: false, screen_target: "window", language: "", depth: "approach" };
   }
 }
 
@@ -212,8 +214,8 @@ export function ProviderSetup({ view, enabled, visible, command, done, answerOpt
         </select>
         <button disabled={disabled} onClick={() => void perform("models", () => loadModels(kind))}>Refresh models</button>
       </div>
-      {chosen?.vision === true && <p className="subtle" role="status">This model reads images, so Capture screen works with it.</p>}
-      {chosen?.vision === false && <p className="notice" role="status">This model is text only. Capture screen needs a model that reads images.</p>}
+      {chosen?.vision === true && <p className="subtle" role="status">This model reads images, so Capture screen, Read problem and Check my code work with it.</p>}
+      {chosen?.vision === false && <p className="notice" role="status">This model is text only. Capture screen, Read problem and Check my code need a model that reads images.</p>}
       {kind !== "ollama" && models.length > 0 && !active && <p className="subtle">
         Pressing Use {names[kind]} sends detected questions and recent transcript to {names[kind]} to write answers.</p>}
     </>}
@@ -229,6 +231,16 @@ export function ProviderSetup({ view, enabled, visible, command, done, answerOpt
       <label className="checkbox"><input type="checkbox" checked={options.screen_consent} disabled={!enabled} aria-describedby="screen-consent-help"
         onChange={event => answerOptions.change({ screen_consent: event.target.checked })} /> Allow screen snapshots</label>
       <p id="screen-consent-help" className="subtle">{screenNotice(view.provider?.kind)}</p>
+      <label htmlFor="coding-language">Coding round language</label>
+      <input id="coding-language" value={options.language} maxLength={60} placeholder="Kotlin" disabled={!enabled}
+        onChange={event => answerOptions.change({ language: event.target.value })} />
+      <label htmlFor="coding-depth">In a coding round, automatic answers give</label>
+      <select id="coding-depth" value={options.depth} disabled={!enabled} onChange={event => answerOptions.change({ depth: event.target.value as AnswerOptions["depth"] })}>
+        <option value="hint">A hint</option>
+        <option value="approach">The approach (default)</option>
+        <option value="full">A full solution</option>
+      </select>
+      <p className="subtle">Clarify, Approach, Code, Check my code and Dry run always do what their name says.</p>
       {answerOptions.error && <p className="notice" role="alert">{answerOptions.error}</p>}
     </>}
     {(error || connections?.error) && <p className="notice" role="alert">{error || connections?.error}</p>}

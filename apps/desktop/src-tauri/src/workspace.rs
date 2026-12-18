@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::{
-    providers::{ANSWER_TIMEOUT_MS, ProviderHub, Selection},
+    providers::{ANSWER_TIMEOUT_MS, Action, Coding, Depth, ProviderHub, Selection},
     screen,
 };
 
@@ -58,6 +58,20 @@ pub struct CaptureConfig {
     /// Whether that microphone starts on. It can be switched during the session.
     #[serde(default)]
     microphone_on: bool,
+    /// Start in a coding round. It can be switched during the session.
+    #[serde(default)]
+    coding_round: bool,
+}
+
+/// The problem a coding round pins: room for a long statement with its examples.
+const MAX_PROBLEM_BYTES: usize = 8_000;
+
+fn bounded(text: &str) -> String {
+    let mut end = text.len().min(MAX_PROBLEM_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
 }
 
 struct AudioRun {
@@ -78,7 +92,7 @@ enum MicrophoneState {
 }
 
 /// How answer requests are put together. The renderer keeps these and sends them at start.
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct AnswerOptions {
     /// Send recent conversation with each request.
     #[serde(default = "yes")]
@@ -88,6 +102,16 @@ pub struct AnswerOptions {
     screen_consent: bool,
     #[serde(default)]
     screen_target: screen::Target,
+    /// The coding round's preferred language, such as Kotlin.
+    #[serde(default)]
+    language: String,
+    #[serde(default)]
+    depth: Depth,
+}
+
+#[derive(Clone, Serialize)]
+struct CodingView {
+    problem: Option<String>,
 }
 
 /// What Capture screen asks when no detected question is waiting for an answer.
@@ -164,6 +188,7 @@ pub struct Generation {
     semantic: Option<Arc<Resolver>>,
     /// The request's snapshots, resolved from their IDs.
     images: Vec<Arc<[u8]>>,
+    coding: Option<Coding>,
 }
 
 /// Provenance of an answer that came from the active interview pack, keyed to its exact turn.
@@ -204,6 +229,8 @@ pub struct View {
     prepared_answers: Vec<PreparedAnswer>,
     snapshots: Vec<SnapshotInfo>,
     screen_consent: bool,
+    /// Present while the session is a coding round.
+    coding: Option<CodingView>,
 }
 
 pub struct Desktop {
@@ -239,6 +266,10 @@ pub struct Desktop {
     next_snapshot: u64,
     screen_consent: bool,
     screen_target: screen::Target,
+    coding_round: bool,
+    problem: Option<String>,
+    language: String,
+    depth: Depth,
 }
 
 impl Desktop {
@@ -271,6 +302,10 @@ impl Desktop {
             next_snapshot: 1,
             screen_consent: false,
             screen_target: screen::Target::default(),
+            coding_round: false,
+            problem: None,
+            language: String::new(),
+            depth: Depth::default(),
         }))
     }
 
@@ -320,6 +355,9 @@ impl Desktop {
                 })
                 .collect(),
             screen_consent: self.screen_consent,
+            coding: self.coding_round.then(|| CodingView {
+                problem: self.problem.clone(),
+            }),
         }
     }
 
@@ -423,6 +461,8 @@ impl Desktop {
         self.prepared_answers.clear();
         self.chosen = None;
         self.snapshots.clear();
+        self.coding_round = false;
+        self.problem = None;
         Ok(())
     }
 
@@ -463,6 +503,7 @@ impl Desktop {
             };
             self.reset(Mode::Audio, config.source.clone(), policy)?;
             self.microphone_on = config.microphone_on && config.microphone.is_some();
+            self.coding_round = config.coding_round;
             self.config = Some(config);
         } else if self.audio.is_some()
             || !matches!(
@@ -531,20 +572,59 @@ impl Desktop {
         self.session.set_dialogue(options.dialogue);
         self.screen_consent = options.screen_consent;
         self.screen_target = options.screen_target;
+        self.language = options.language.trim().chars().take(60).collect();
+        self.depth = options.depth;
         if !options.screen_consent {
             self.snapshots.clear();
         }
     }
 
-    /// What the next snapshot should show, if one may be taken now.
-    pub fn screen_target(&self) -> Result<screen::Target, String> {
+    /// What a capture should show, once the user has allowed screen snapshots.
+    pub fn screen_allowed(&self) -> Result<screen::Target, String> {
         if !self.screen_consent {
             return Err("Allow screen snapshots first: press Capture screen in Focus.".into());
         }
+        Ok(self.screen_target)
+    }
+
+    /// What the next snapshot should show, if one may be taken now.
+    pub fn screen_target(&self) -> Result<screen::Target, String> {
+        let target = self.screen_allowed()?;
         if self.snapshots.len() >= screen::MAX_SNAPSHOTS {
             return Err("Remove a snapshot first. OpenKeet keeps up to 4.".into());
         }
-        Ok(self.screen_target)
+        Ok(target)
+    }
+
+    pub fn set_coding_round(&mut self, on: bool) {
+        self.coding_round = on;
+    }
+
+    /// Asks one of the coding round's fixed questions, with the round's context.
+    pub fn coding_action(&mut self, action: Action) -> Result<(), String> {
+        if !self.coding_round {
+            return Err("Turn on Coding round first.".into());
+        }
+        self.ask(action.ask())
+    }
+
+    /// Pins text read off the screen as the problem, or adds it to the one already pinned.
+    pub fn pin_problem(&mut self, text: &str, append: bool) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("No problem was found on screen. Bring it into view and try again.".into());
+        }
+        let joined = match (&self.problem, append) {
+            (Some(pinned), true) => format!("{pinned}\n\n{text}"),
+            _ => text.to_owned(),
+        };
+        self.problem = Some(bounded(&joined));
+        Ok(())
+    }
+
+    /// The user's own edit of the pinned problem. Empty clears it.
+    pub fn set_problem(&mut self, text: &str) {
+        self.problem = Some(bounded(text.trim())).filter(|text| !text.is_empty());
     }
 
     /// Asks for an answer that uses the snapshots: the detected question still waiting for one,
@@ -729,6 +809,11 @@ impl Desktop {
                     work,
                     semantic,
                     images: self.snapshots.iter().map(|shot| shot.png.clone()).collect(),
+                    coding: self.coding_round.then(|| Coding {
+                        language: self.language.clone(),
+                        problem: self.problem.clone(),
+                        depth: self.depth,
+                    }),
                 });
             } else {
                 self.session
@@ -918,7 +1003,7 @@ pub fn run_generation(
         let result = tokio::select! {
             biased;
             () = cancel => return,
-            answer = providers.answer(&route, &generation.work.request, &generation.images, |delta| {
+            answer = providers.answer(&route, &generation.work.request, &generation.images, generation.coding.as_ref(), |delta| {
                 let mut desktop = state.lock().expect("desktop session lock");
                 !generation.work.is_cancelled() && desktop.answer_delta(key, delta)
             }) => answer,
@@ -1084,6 +1169,7 @@ mod tests {
                 consent: true,
                 microphone: None,
                 microphone_on: false,
+                coding_round: false,
             }))
             .unwrap()
     }
@@ -1106,6 +1192,8 @@ mod tests {
             dialogue: true,
             screen_consent: true,
             screen_target: screen::Target::Window,
+            language: String::new(),
+            depth: Depth::default(),
         });
         let empty = serde_json::to_vec(&desktop.view()).unwrap().len();
         for _ in 0..screen::MAX_SNAPSHOTS {
@@ -1136,6 +1224,29 @@ mod tests {
         assert_eq!(generation.images.len(), 3);
         desktop.clear().unwrap();
         assert!(desktop.view().snapshots.is_empty());
+    }
+
+    #[test]
+    fn coding_round_pins_a_bounded_problem_and_asks_its_fixed_questions() {
+        let shared = Desktop::shared();
+        let mut desktop = shared.lock().unwrap();
+        desktop.provider = Some(Selection {
+            kind: crate::providers::ProviderKind::Ollama,
+            model: "local".into(),
+        });
+        assert!(desktop.coding_action(Action::Code).is_err());
+        desktop.set_coding_round(true);
+        desktop.pin_problem("Two sum.", false).unwrap();
+        desktop.pin_problem(&"x".repeat(9_000), true).unwrap();
+        let problem = desktop.view().coding.unwrap().problem.unwrap();
+        assert!(problem.starts_with("Two sum.\n\nxx"));
+        assert_eq!(problem.len(), MAX_PROBLEM_BYTES);
+        desktop.coding_action(Action::Code).unwrap();
+        let generation = desktop.tick().1.expect("a provider request");
+        assert_eq!(generation.work.request.question, Action::Code.ask());
+        assert_eq!(generation.coding.unwrap().problem.unwrap(), problem);
+        desktop.clear().unwrap();
+        assert!(desktop.view().coding.is_none());
     }
 
     #[test]

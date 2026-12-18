@@ -80,6 +80,50 @@ export function ScreenControls({ view, command, notice, allow }: {
   </div>;
 }
 
+const codingActions = [["clarify", "Clarify"], ["approach", "Approach"], ["code", "Code"], ["check", "Check my code"], ["dry_run", "Dry run"]] as const;
+
+/** The coding round switch and, while it is on, the pinned problem and the fixed asks. */
+export function CodingControls({ view, command }: { view: DesktopView; command: Command }) {
+  const [reading, setReading] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const coding = view.coding;
+  async function read(append: boolean) {
+    setChoosing(false);
+    setReading(true);
+    try { await command("read_problem", { append }); } finally { setReading(false); }
+  }
+  return <div className="coding">
+    <div className="coding-actions" role="group" aria-label="Coding round">
+      <button className="mic-toggle" aria-pressed={Boolean(coding)} onClick={() => void command("set_coding_round", { enabled: !coding })}>
+        {coding ? "Coding round on" : "Coding round off"}</button>
+      {coding && <>
+        <button disabled={reading} onClick={() => coding.problem ? setChoosing(!choosing) : void read(false)}>{reading ? "Reading problem…" : "Read problem"}</button>
+        {choosing && <><button onClick={() => void read(true)}>Add to problem</button><button onClick={() => void read(false)}>Replace problem</button></>}
+        {codingActions.map(([action, label]) => <button key={action} onClick={async () => {
+          // Check my code looks at what is on screen now; the capture itself asks nothing.
+          if (action !== "check" || await command("capture_screen", { send: false })) void command("coding_action", { action });
+        }}>{label}</button>)}
+      </>}
+    </div>
+    {coding && <details className="problem"><summary>{coding.problem ? "Problem" : "No problem pinned yet"}</summary>
+      {coding.problem && <p className="problem-text">{coding.problem}</p>}</details>}
+  </div>;
+}
+
+/** The pinned problem, editable in the main window. */
+export function ProblemCard({ view, command }: { view: DesktopView; command: Command }) {
+  const problem = view.coding?.problem ?? "";
+  const [draft, setDraft] = useState(problem);
+  useEffect(() => { setDraft(problem); }, [problem]);
+  return <details className="card history"><summary>Coding round problem</summary>
+    <label htmlFor="problem-text">Pinned problem</label>
+    <textarea id="problem-text" rows={8} maxLength={8000} value={draft} placeholder="Use Read problem in Focus, or paste the problem here."
+      onChange={event => setDraft(event.target.value)} />
+    <div className="actions"><button className="primary" disabled={draft === problem} onClick={() => void command("set_problem", { text: draft })}>Save problem</button>
+      <button className="stop" disabled={!problem} onClick={() => void command("set_problem", { text: "" })}>Clear problem</button></div>
+  </details>;
+}
+
 export function Status({ view }: { view: DesktopView }) {
   return <span className={`pill tone-${activity(view).tone}`} role="status"><i />{activity(view).title}</span>;
 }

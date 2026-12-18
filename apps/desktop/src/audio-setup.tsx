@@ -39,7 +39,7 @@ function ScreenSharePrivacySetting() {
 }
 
 const audioKey = "copilot-audio-settings";
-const defaults = { endpoint: "", engine: "whisper" as SpeechEngine, model: "", vocabulary: "", shortFollowups: false, autoAnswer: true, withMicrophone: false };
+const defaults = { endpoint: "", engine: "whisper" as SpeechEngine, model: "", vocabulary: "", shortFollowups: false, autoAnswer: true, withMicrophone: false, codingRound: false };
 
 function storedAudio(): typeof defaults {
   try {
@@ -52,6 +52,7 @@ function storedAudio(): typeof defaults {
       shortFollowups: saved.shortFollowups === true,
       autoAnswer: saved.autoAnswer !== false,
       withMicrophone: saved.withMicrophone === true,
+      codingRound: saved.codingRound === true,
     };
   } catch {
     return defaults;
@@ -187,6 +188,9 @@ export function StartCard({ view, audio, enabled, starting, start, connect }: {
           <p className="provider-account">{providerLabel(view.provider)} <button className="text-button" onClick={connect}>Change</button></p>
           <label className="checkbox"><input type="checkbox" checked={prefs.autoAnswer} disabled={disabled}
             onChange={event => audio.change({ autoAnswer: event.target.checked })} /> Answer detected questions automatically</label>
+          <label className="checkbox"><input type="checkbox" checked={prefs.codingRound} disabled={disabled} aria-describedby="coding-round-help"
+            onChange={event => audio.change({ codingRound: event.target.checked })} /> Coding round</label>
+          <p id="coding-round-help" className="subtle">For a data-structures-and-algorithms problem: pin it with Read problem, then use Clarify, Approach, Code, Check my code and Dry run in Focus. You can switch it in Focus.</p>
         </> : <>
           <div className="actions"><button onClick={connect}>Connect answers</button></div>
           <p className="subtle">Optional. Without it you get a live transcript only.</p>

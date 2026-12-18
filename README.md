@@ -27,6 +27,7 @@ The desktop backend and command-line tools use Rust. If you used the older Pytho
 | Tell a clearer story | Ask for feedback on a behavioral answer. Give the situation, your task, your action, and the result. |
 | Follow a practice call | Select the call's audio or your microphone. OpenKeet transcribes locally and flags likely questions. |
 | Work through a follow-up | Request a suggestion for the detected question or ask your own. Save the session if you want to revisit it. |
+| Practice a coding round | Turn on **Coding round**, pin the problem with **Read problem**, then use **Clarify**, **Approach**, **Code**, **Check my code** and **Dry run**. Spoken follow-ups are answered against the problem and your latest code. |
 
 Typing one question you expect to hear is a good place to start if you're preparing for your first interview. Engineers can work through trade-offs, career switchers can practice describing transferable skills, and experienced candidates can rehearse leadership stories. [Practice guide](docs/interview-preparation.md)
 

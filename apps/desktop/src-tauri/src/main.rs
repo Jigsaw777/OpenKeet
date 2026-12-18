@@ -95,15 +95,27 @@ fn set_microphone(app: AppHandle, state: State<'_, Shared>, enabled: bool) -> Re
     update(&app, &state, |desktop| desktop.set_microphone(enabled))
 }
 
-/// Takes one screen snapshot and, with `send`, asks for an answer with it at once. OpenKeet's
-/// windows are kept out of it in either privacy state: with screen-share privacy off they are
-/// excluded for this capture only.
+/// Takes one screen snapshot and, with `send`, asks for an answer with it at once.
 async fn snapshot(app: AppHandle, send: bool) -> Result<View, String> {
     let state = Arc::clone(&app.state::<Shared>());
     let target = state
         .lock()
         .expect("desktop session lock")
         .screen_target()?;
+    let still = grab(&app, target).await?;
+    update(&app, &state, |desktop| {
+        desktop.add_snapshot(still)?;
+        if send {
+            // The snapshot stays attached even if no request can start now.
+            let _ = desktop.answer_snapshot();
+        }
+        Ok(())
+    })
+}
+
+/// Copies the screen. OpenKeet's windows are kept out of it in either privacy state: with
+/// screen-share privacy off they are excluded for this capture only.
+async fn grab(app: &AppHandle, target: screen::Target) -> Result<screen::Still, String> {
     let private = app.state::<CapturePrivacy>().0.load(Ordering::Relaxed);
     let windows: Vec<WebviewWindow> = ["main", "focus"]
         .into_iter()
@@ -111,7 +123,7 @@ async fn snapshot(app: AppHandle, send: bool) -> Result<View, String> {
         .collect();
     // ponytail: turning screen-share privacy on or off during these ~50 ms can be undone by the
     // restore below. Serialize both through one lock if that ever matters.
-    let still = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let mut excluded = 0;
         let result = (|| {
             if !private {
@@ -128,15 +140,56 @@ async fn snapshot(app: AppHandle, send: bool) -> Result<View, String> {
         result
     })
     .await
-    .map_err(|_| "Screen capture stopped.")??;
+    .map_err(|_| "Screen capture stopped.")?
+}
+
+/// Reads the coding problem off the screen and pins it, replacing or adding to the pinned one.
+#[tauri::command]
+async fn read_problem(app: AppHandle, append: bool) -> Result<View, String> {
+    let state = Arc::clone(&app.state::<Shared>());
+    let target = state
+        .lock()
+        .expect("desktop session lock")
+        .screen_allowed()?;
+    let providers = Arc::clone(&app.state::<Arc<providers::ProviderHub>>());
+    let route = providers
+        .selection()
+        .ok_or("Choose an answer provider in Settings → Answers first.")?;
+    let still = grab(&app, target).await?;
+    let text = providers
+        .read_problem(&route, still.png.into())
+        .await
+        .map_err(|failure| failure.message().to_owned())?;
+    update(&app, &state, |desktop| desktop.pin_problem(&text, append))
+}
+
+#[tauri::command]
+fn set_problem(app: AppHandle, state: State<'_, Shared>, text: String) -> Result<View, String> {
     update(&app, &state, |desktop| {
-        desktop.add_snapshot(still)?;
-        if send {
-            // The snapshot stays attached even if no request can start now.
-            let _ = desktop.answer_snapshot();
-        }
+        desktop.set_problem(&text);
         Ok(())
     })
+}
+
+#[tauri::command]
+fn set_coding_round(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    enabled: bool,
+) -> Result<View, String> {
+    update(&app, &state, |desktop| {
+        desktop.set_coding_round(enabled);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn coding_action(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    action: providers::Action,
+) -> Result<View, String> {
+    update(&app, &state, |desktop| desktop.coding_action(action))
 }
 
 #[tauri::command]
@@ -502,6 +555,10 @@ fn main() {
             capture_screen,
             remove_snapshot,
             snapshot_thumbnail,
+            read_problem,
+            set_problem,
+            set_coding_round,
+            coding_action,
             ask,
             request_detected,
             cancel_answer,

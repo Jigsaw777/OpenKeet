@@ -11,6 +11,22 @@ OpenKeet follows a live interview as it happens. It transcribes the selected aud
 
 Answers see the recent conversation, so they build on what you already said and use constraints the interviewer gave earlier. When you answer and the interviewer then asks more, that becomes a new follow-up question instead of a revision of the old one. Turn this off with **Send recent conversation with each request** in **Settings → Answers**.
 
+## Coding round
+
+For a data-structures-and-algorithms problem, tick **Coding round** on the start card, or select **Coding round off** in Focus to switch it on. It changes what goes with each request and the instructions the model follows. Listening and question detection stay the same.
+
+1. Open **Settings**, then **Answers**. Enter your **Coding round language**, such as Kotlin, and choose what automatic answers give: **A hint**, **The approach** (default) or **A full solution**.
+2. Bring the problem into view and select **Read problem** in Focus. OpenKeet captures the screen once and asks the model to copy the statement, constraints, examples and function signature as text. Expand **Problem** to check it. For a long statement, scroll and select **Read problem** again, then **Add to problem**. **Replace problem** starts over. Edit or clear it under **Coding round problem** in the main window.
+3. Use the actions in Focus. Each sends the language, the problem, your snapshots, the recent conversation, and a fixed request:
+   - **Clarify**: the problem in two lines and up to three clarifying questions the conversation has not settled.
+   - **Approach**: the simplest correct idea, then a better one, why it works, and its complexity. It builds on an approach you already stated.
+   - **Code**: complete code in your language with the problem's signature.
+   - **Check my code**: captures the screen first, then reviews your code for bugs, edge cases and complexity, with corrected lines.
+   - **Dry run**: the first example walked through step by step, then edge cases.
+4. Questions the interviewer asks are answered against the problem, your snapshots and what you said. The depth setting limits only these automatic answers; the actions always do what their name says.
+
+Answers in a coding round can be up to about 4,000 tokens, so a full solution is not cut off. **Read problem** and **Check my code** need screen snapshots allowed and a model that reads images.
+
 ## Show the answer model your screen
 
 1. In Focus, select **Capture screen**, or press **Ctrl+Alt+S** during a session. The first time, read the notice and select **Allow screen snapshots**, then press it again.

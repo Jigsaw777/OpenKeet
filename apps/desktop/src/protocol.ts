@@ -65,6 +65,8 @@ export type DesktopView = {
   snapshots?: SnapshotInfo[];
   /** The user accepted the screen snapshot notice. */
   screen_consent?: boolean;
+  /** Present while the session is a coding round, with its pinned problem. Absent from older builds. */
+  coding?: { problem: string | null } | null;
   /** The user's own microphone beside system audio. Absent from older builds. */
   microphone?: "off" | "on" | "unavailable";
   auto_answer: boolean;
@@ -86,7 +88,7 @@ export type MeterUpdate = { update: number; session_id: number; peak: number; fr
 export type ProviderKind = "chatgpt" | "claude" | "ollama";
 export type ProviderSelection = { kind: ProviderKind; model: string };
 export type SpeechEngine = "whisper" | "parakeet";
-export type CaptureConfig = { source: Source; engine: SpeechEngine; model_path: string; vocabulary: string; auto_answer: boolean; short_followups: boolean; consent: boolean; microphone?: string | null; microphone_on?: boolean };
+export type CaptureConfig = { source: Source; engine: SpeechEngine; model_path: string; vocabulary: string; auto_answer: boolean; short_followups: boolean; consent: boolean; microphone?: string | null; microphone_on?: boolean; coding_round?: boolean };
 
 export const emptyView: DesktopView = {
   update: -1,
@@ -102,6 +104,7 @@ export const emptyView: DesktopView = {
   microphone: "unavailable",
   snapshots: [],
   screen_consent: false,
+  coding: null,
   auto_answer: false,
   pack: null,
   anticipation: null,

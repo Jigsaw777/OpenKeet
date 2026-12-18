@@ -69,3 +69,14 @@ December 17, 2026. Same PC: one 1920 × 1080 display at 125% scaling. The OpenKe
 | Window in front | Focus or main window | Off and on | as above | 1920 × 1020 app window, no magenta | as above |
 
 With privacy off, OpenKeet was excluded for the capture only: the control saw it again right after. With privacy on, it stayed excluded. The whole-screen snapshot has physical pixels at 125% scaling. Not checked: a second monitor and 150% scaling (one display), and an answer from a vision model on each route. On December 18, Ctrl+Alt+S still belonged to another app, so OpenKeet registered Ctrl+Alt+Shift+S; a real press of it with Notepad in front took one snapshot and sent it for an answer at once, with the image.
+
+## Desktop app: coding round
+
+December 17, 2026. The desktop debug build against a local stand-in for Ollama on `127.0.0.1:11434`, which listed one vision model and one text-only model, kept the last chat request, and streamed a short answer.
+
+- **Approach** with two snapshots, language Kotlin and a pinned problem: the request used the coding instructions without a depth line, carried the language, then the problem, then the question, both images, and `num_predict` 4,000. The answer streamed and was checked.
+- **Read problem**: one capture with the extraction instructions; the returned text was pinned.
+- A question with snapshots on the text-only model failed before any chat request with "This model can't read screen snapshots. Choose a vision model in Settings → Answers, or remove the snapshots."
+- Focus at 420 × 510 showed the snapshot chips, the coding row and the answer together.
+
+Not checked: a real model's answers, and the ChatGPT and Claude routes with images.
