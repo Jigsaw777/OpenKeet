@@ -566,6 +566,7 @@ impl Session {
                     .follow_up_to
                     .and_then(|prior| self.follow_up_context(prior)),
                 dialogue: self.dialogue(&q.view),
+                snapshots: Vec::new(),
             },
             cancelled: Arc::new(AtomicBool::new(false)),
         };

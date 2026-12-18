@@ -32,6 +32,8 @@ uuid = { version = "1", features = ["v4"] }
 # DOCX import reads word/document.xml only; Word stores it with deflate.
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 pdf-extract = "0.12.1"
+# Screen snapshots: already in the tree through Tauri.
+png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 # Same version Tauri's WebView2 backend uses; only for the hidden-window memory hint.
@@ -41,6 +43,8 @@ webview2-com = "0.39"
 sherpa-onnx-sys = { version = "=2.0.1", default-features = false }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
     "Win32_Security_Cryptography",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

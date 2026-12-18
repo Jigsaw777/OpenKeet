@@ -3,7 +3,7 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -57,6 +57,7 @@ pub fn one_off(question: String) -> AnswerRequest {
         span: Span::at(0),
         follow_up: None,
         dialogue: Vec::new(),
+        snapshots: Vec::new(),
     }
 }
 
@@ -95,6 +96,8 @@ pub struct Connections {
 pub struct Model {
     pub id: String,
     name: String,
+    /// Reads images, so screen snapshots work. None when the provider does not say.
+    vision: Option<bool>,
 }
 
 pub struct ProviderHub {
@@ -389,13 +392,48 @@ impl ProviderHub {
         Ok(model_catalog(kind, &response))
     }
 
+    /// A live answer, with any screen snapshots (PNG bytes) the user attached.
     pub async fn answer(
         &self,
         route: &Selection,
         question: &AnswerRequest,
+        images: &[Arc<[u8]>],
         emit: impl FnMut(&str) -> bool,
     ) -> Result<String, AnswerFailure> {
-        self.answer_with(route, question, INSTRUCTIONS, emit).await
+        self.send(route, question, INSTRUCTIONS, images, emit).await
+    }
+
+    /// The models to choose from, each marked with whether it reads images.
+    pub async fn catalog(&self, kind: ProviderKind) -> Result<Vec<Model>, String> {
+        let mut models = self.models(kind).await?;
+        if kind == ProviderKind::Ollama {
+            // ponytail: one /api/show per installed model, all at once; fine for a handful.
+            let seen = futures_util::future::join_all(
+                models.iter().map(|model| self.sees_images(&model.id)),
+            )
+            .await;
+            for (model, vision) in models.iter_mut().zip(seen) {
+                model.vision = Some(vision);
+            }
+        }
+        Ok(models)
+    }
+
+    /// Whether a local Ollama model lists the vision capability.
+    async fn sees_images(&self, model: &str) -> bool {
+        let response = self
+            .client
+            .post(format!("{}/api/show", self.ollama_origin))
+            .json(&json!({ "model": model }))
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await;
+        let Ok(response) = response else {
+            return false;
+        };
+        json_body::<Value>(response)
+            .await
+            .is_ok_and(|details| vision(&details))
     }
 
     /// Embeds texts with a local Ollama model. Only on-device Ollama is used for this.
@@ -422,7 +460,7 @@ impl ProviderHub {
         Ok(body.embeddings)
     }
 
-    /// Same streaming request as [`Self::answer`], with task-specific instructions.
+    /// Same streaming request as [`Self::answer`], text only, with task-specific instructions.
     pub async fn answer_with(
         &self,
         route: &Selection,
@@ -430,10 +468,22 @@ impl ProviderHub {
         instructions: &str,
         emit: impl FnMut(&str) -> bool,
     ) -> Result<String, AnswerFailure> {
+        self.send(route, question, instructions, &[], emit).await
+    }
+
+    async fn send(
+        &self,
+        route: &Selection,
+        question: &AnswerRequest,
+        instructions: &str,
+        images: &[Arc<[u8]>],
+        emit: impl FnMut(&str) -> bool,
+    ) -> Result<String, AnswerFailure> {
         if self.selection().as_ref() != Some(route) {
             return Err(AnswerFailure::AuthenticationRequired);
         }
-        let context = messages(question);
+        let mut context = messages(question);
+        attach_images(route.kind, &mut context, images);
         let request = match route.kind {
             ProviderKind::Chatgpt => {
                 let access = self
@@ -470,6 +520,10 @@ impl ProviderHub {
                 if !models.iter().any(|model| model.id == route.model) {
                     return Err(AnswerFailure::Unavailable);
                 }
+                // A text-only local model would answer as if no image came. Say so instead.
+                if !images.is_empty() && !self.sees_images(&route.model).await {
+                    return Err(AnswerFailure::ImageUnsupported);
+                }
                 let mut context = context;
                 context.insert(0, json!({"role": "system", "content": instructions}));
                 self.client
@@ -486,7 +540,13 @@ impl ProviderHub {
         }
         let response = request.send().await.map_err(network_failure)?;
         if !response.status().is_success() {
-            return Err(status_failure(response.status()));
+            let status = response.status();
+            // The cloud routes refuse an image a text-only model cannot take.
+            return Err(if status == StatusCode::BAD_REQUEST && !images.is_empty() {
+                AnswerFailure::ImageUnsupported
+            } else {
+                status_failure(status)
+            });
         }
         consume(response, route.kind, emit).await
     }
@@ -551,9 +611,19 @@ fn model_catalog(kind: ProviderKind, response: &Value) -> Vec<Model> {
                 .as_str()
                 .filter(|name| name.len() <= 240)
                 .unwrap_or(id);
+            let vision = match kind {
+                // Codex omits the list for models that take text and images.
+                ProviderKind::Chatgpt => Some(entry["input_modalities"].as_array().is_none_or(
+                    |modalities| modalities.iter().any(|modality| modality == "image"),
+                )),
+                ProviderKind::Claude => entry["capabilities"]["image_input"]["supported"].as_bool(),
+                // Ollama says so per model: see `catalog`.
+                ProviderKind::Ollama => None,
+            };
             Some(Model {
                 id: id.to_owned(),
                 name: name.to_owned(),
+                vision,
             })
         })
         .take(160)
@@ -596,6 +666,42 @@ fn messages(question: &AnswerRequest) -> Vec<Value> {
     };
     messages.push(json!({"role": "user", "content": ask}));
     messages
+}
+
+fn vision(details: &Value) -> bool {
+    details["capabilities"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|capability| capability == "vision"))
+}
+
+/// Puts the snapshots in the last user message, in each route's own format, images first.
+fn attach_images(kind: ProviderKind, messages: &mut [Value], images: &[Arc<[u8]>]) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let Some(last) = messages.last_mut().filter(|_| !images.is_empty()) else {
+        return;
+    };
+    let encoded = images.iter().map(|png| STANDARD.encode(png));
+    let text = last["content"].take();
+    match kind {
+        ProviderKind::Claude => {
+            let mut parts: Vec<Value> = encoded
+                .map(|data| json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}))
+                .collect();
+            parts.push(json!({"type": "text", "text": text}));
+            last["content"] = Value::Array(parts);
+        }
+        ProviderKind::Chatgpt => {
+            let mut parts: Vec<Value> = encoded
+                .map(|data| json!({"type": "input_image", "image_url": format!("data:image/png;base64,{data}")}))
+                .collect();
+            parts.push(json!({"type": "input_text", "text": text}));
+            last["content"] = Value::Array(parts);
+        }
+        ProviderKind::Ollama => {
+            last["content"] = text;
+            last["images"] = Value::Array(encoded.map(Value::String).collect());
+        }
+    }
 }
 
 fn prefix(text: &str, limit: usize) -> &str {
@@ -879,6 +985,65 @@ mod tests {
             "<<<\nInterviewer: Find the first unique character.\nYou: I'd count them in a hash map.\n>>>"
         ));
         assert!(content.ends_with("\n\nCurrent question: Can it be done in one pass?"));
+    }
+
+    #[test]
+    fn snapshots_go_before_the_text_in_each_routes_format() {
+        let png: Arc<[u8]> = Arc::from(&b"\x89PNG"[..]);
+        let ask = "What is wrong with this code?";
+        for kind in [
+            ProviderKind::Claude,
+            ProviderKind::Chatgpt,
+            ProviderKind::Ollama,
+        ] {
+            let mut sent = messages(&one_off(ask.into()));
+            attach_images(kind, &mut sent, std::slice::from_ref(&png));
+            let content = &sent[0]["content"];
+            match kind {
+                ProviderKind::Claude => {
+                    assert_eq!(content[0]["source"]["data"], "iVBORw==");
+                    assert_eq!(content[1], json!({"type": "text", "text": ask}));
+                }
+                ProviderKind::Chatgpt => {
+                    assert_eq!(content[0]["image_url"], "data:image/png;base64,iVBORw==");
+                    assert_eq!(content[1], json!({"type": "input_text", "text": ask}));
+                }
+                ProviderKind::Ollama => {
+                    assert_eq!(*content, json!(ask));
+                    assert_eq!(sent[0]["images"], json!(["iVBORw=="]));
+                }
+            }
+        }
+        // Text only, nothing changes.
+        let mut sent = messages(&one_off(ask.into()));
+        attach_images(ProviderKind::Claude, &mut sent, &[]);
+        assert_eq!(sent[0]["content"], json!(ask));
+        assert!(vision(&json!({"capabilities": ["completion", "vision"]})));
+        assert!(!vision(&json!({"capabilities": ["completion"]})));
+    }
+
+    #[test]
+    fn catalogs_say_which_models_read_images() {
+        let chatgpt = json!({"models": [
+            {"slug": "both", "display_name": "Both", "visibility": "list", "input_modalities": ["text", "image"]},
+            {"slug": "text", "display_name": "Text", "visibility": "list", "input_modalities": ["text"]},
+            {"slug": "unsaid", "display_name": "Unsaid", "visibility": "list"},
+        ]});
+        let seen: Vec<_> = model_catalog(ProviderKind::Chatgpt, &chatgpt)
+            .into_iter()
+            .map(|model| model.vision)
+            .collect();
+        assert_eq!(seen, [Some(true), Some(false), Some(true)]);
+        let claude = json!({"data": [
+            {"id": "sees", "capabilities": {"image_input": {"supported": true}}},
+            {"id": "blind", "capabilities": {"image_input": {"supported": false}}},
+            {"id": "older"},
+        ]});
+        let seen: Vec<_> = model_catalog(ProviderKind::Claude, &claude)
+            .into_iter()
+            .map(|model| model.vision)
+            .collect();
+        assert_eq!(seen, [Some(true), Some(false), None]);
     }
 
     #[test]
